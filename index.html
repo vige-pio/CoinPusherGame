@@ -1156,6 +1156,16 @@ function findNonOverlappingSpawnPos(x, y, z, radius, halfH, standUp) {
           break;
         }
       } else {
+        if (o.type === 'orb' && Math.hypot(dx, dz) < minR * 1.05) {
+          // 球体オーブの真上にはスポーンさせず、水平方向へずらす
+          const dist = Math.hypot(dx, dz);
+          const ux = dist > 0.001 ? dx / dist : 1;
+          const uz = dist > 0.001 ? dz / dist : 0;
+          tx = Math.max(-5.4, Math.min(5.4, op.x + ux * (minR * 1.08)));
+          tz = Math.max(-2.3, Math.min(5.2, op.z + uz * (minR * 1.08)));
+          hit = true;
+          break;
+        }
         if (Math.hypot(dx, dz) < minR * 0.92 && Math.abs(dy) < (halfH + o.halfH) * 0.85) {
           ty = Math.max(ty, op.y + halfH + o.halfH + 0.002);
           hit = true;
@@ -1348,32 +1358,17 @@ function spawnCoinTower(centerX = 0, centerZ = 2.6) {
 }
 
 // 盤面クリア完了後に実際にコインタワーをテーブル面(BED_TOP_Y)から建設する関数
-// （『バベルのメダルタワー』や『RACCOIN』のタワー構造を参考に、半枚ずつ互い違いに噛み合う中空レンガ円筒＋内部コアの12段タワーを構築）
+// （中央の芯を持たない中空構造で、半枚ずつ互い違いに噛み合う細長い18段バベル式円筒タワーを構築）
 function buildTowerStructure(centerX = 0, centerZ = 2.6) {
-  const layers = 12; // 視認性と迫力のバランスが良い12段（旧24段の半分）
-  const outerCount = 9; // 外周9枚リング（円筒状に隙間なく並ぶバベル式リング）
-  const outerRadius = 1.66; // 同一層の隣接コイン同士(弦長1.135 > 1.10)が反発せずピタッと円を描く半径
-  const innerRadius = 0.553; // 内部コア2枚が中心で接し、かつ外周リングとも干渉しない半径(1.66 - 0.553 = 1.107 > 1.10)
+  const layers = 18; // 細長くそびえ立つ18段タワー
+  const outerCount = 6; // 1周6枚のスリムな円環（中央の芯なし）
+  const outerRadius = 1.105; // 同一層の隣接コイン同士(弦長1.105 > 1.10)が反発せずピタッと細い円筒を描く半径
 
   for (let l = 0; l < layers; l++) {
     const y = BED_TOP_Y + COIN_HEIGHT / 2 + l * COIN_HEIGHT;
     const baseTwist = Math.floor(l / 2) * 0.04;
 
-    // 1) 内部コア（2枚のメダルを1段ごとに90度十字に交差させて中心の柱をロック）
-    const innerBaseAngle = (l % 2) * (Math.PI / 2) + baseTwist;
-    for (let k = 0; k < 2; k++) {
-      const a = innerBaseAngle + k * Math.PI;
-      spawnCoin({
-        x: centerX + Math.cos(a) * innerRadius,
-        y,
-        z: centerZ + Math.sin(a) * innerRadius,
-        type: 'coin',
-        customValue: getBaseCoinValue() * 3,
-        exactPos: true
-      });
-    }
-
-    // 2) 外周バベルリング（1段ごとにメダル半個分 = 0.5ピッチずつ互い違いにずらしてレンガ状に噛み合わせる）
+    // 外周バベルリングのみ（中央の芯なし・1段ごとにメダル半個分 = 0.5ピッチずつ互い違いにずらしてレンガ状に噛み合わせる）
     const halfPitchShift = (l % 2) * 0.5;
     for (let i = 0; i < outerCount; i++) {
       const angle = ((i + halfPitchShift) / outerCount) * Math.PI * 2 + baseTwist;
@@ -2122,6 +2117,8 @@ function sampleSupportHeightAt(wx, wz, deckY, lowers) {
   let bestCoin = null;
   for (let k = 0; k < lowers.length; k++) {
     const B = lowers[k];
+    // 球体オーブの上にはメダルが乗らないようにサポート面から除外
+    if (B.type === 'orb') continue;
     const pb = B.body.position;
     const bx = wx - pb.x;
     const bz = wz - pb.z;
@@ -2515,9 +2512,9 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
   }
 
   // ステップB.5: 高層タワー土台リングの一体摩擦結合
-  // ※通常の平置き・2層重なりメダルが勝手に動かないよう、実際にプッシャーから押されている(pushed)
-  //   高層スタック(stackLoad >= 2.5)の土台同士のみ平均移動量で結合する
-  for (let pass = 0; pass < 3; pass++) {
+  // ※中空リング構造のタワーが後ろから押された際も円環が潰れず一体として前進するよう、
+  //   実際にプッシャーから押されている(pushed)高層スタック(stackLoad >= 2.5)の土台リング全体を結合する
+  for (let pass = 0; pass < 4; pass++) {
     for (let i = 0; i < m; i++) {
       const A = deckObjects[i];
       if ((A.stackLoad || 0) < 2.5) continue;
@@ -2532,18 +2529,18 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
         if (Math.abs(pa.y - pb.y) > COIN_HEIGHT * 0.45) continue;
         const dx = pb.x - pa.x;
         const dz = pb.z - pa.z;
-        const maxTouch = (A.radius + B.radius) * 1.08;
+        const maxTouch = 2.35; // スリム中空リング(直径2.21)の対向コイン同士まで一体結合
         if (Math.abs(dx) >= maxTouch || Math.abs(dz) >= maxTouch) continue;
         if (Math.hypot(dx, dz) < maxTouch) {
           A.pushed = true;
           B.pushed = true;
           const avgDx = (A.stepDx + B.stepDx) * 0.5;
-          const avgDz = (A.stepDz + B.stepDz) * 0.5;
-          const rate = 0.65;
+          const targetDz = Math.max(A.stepDz, B.stepDz) * 0.35 + (A.stepDz + B.stepDz) * 0.5 * 0.65;
+          const rate = 0.70;
           const ax = (avgDx - A.stepDx) * rate;
-          const az = (avgDz - A.stepDz) * rate;
+          const az = (targetDz - A.stepDz) * rate;
           const bx = (avgDx - B.stepDx) * rate;
-          const bz = (avgDz - B.stepDz) * rate;
+          const bz = (targetDz - B.stepDz) * rate;
           pa.x += ax;
           pa.z += az;
           A.stepDx += ax;
@@ -2593,16 +2590,43 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
 
     // 自分より下にあり水平方向に重なっているオブジェクト群を収集
     const lowers = [];
-    for (let j = 0; j < i; j++) {
+    for (let j = 0; j < m; j++) {
+      if (j === i) continue;
       const B = deckObjects[j];
       const pb = B.body.position;
-      if (pb.y > pa.y + 0.03) continue;
       const dx = pa.x - pb.x;
       const dz = pa.z - pb.z;
       const sumR = r + B.radius;
       if (Math.abs(dx) >= sumR || Math.abs(dz) >= sumR) continue;
       const distXZ = Math.hypot(dx, dz);
       if (distXZ >= sumR) continue;
+
+      // 球体オーブの上半球にメダル等が重なった場合、オーブの上に乗ったままにならないよう球面に沿って外側へ滑り落とす
+      if (B.type === 'orb') {
+        if (pa.y >= pb.y - B.radius * 0.25 && pa.y <= pb.y + B.radius + h + 0.35) {
+          let ux = 0;
+          let uz = 1;
+          if (distXZ > 0.001) {
+            ux = dx / distXZ;
+            uz = dz / distXZ;
+          } else {
+            const angle = ((i + 1) * 2.39996) % (Math.PI * 2);
+            ux = Math.cos(angle);
+            uz = Math.sin(angle);
+          }
+          const pushOut = Math.max(0.09, (sumR - distXZ) * 0.65);
+          pa.x += ux * pushOut;
+          pa.z += uz * pushOut;
+          va.x += ux * 2.2;
+          va.z += uz * 2.2;
+          // 球体オーブ側もメダルが滑り落ちた反動でわずかに転がる
+          B.body.velocity.x -= ux * 0.35;
+          B.body.velocity.z -= uz * 0.35;
+        }
+        continue;
+      }
+
+      if (j > i || pb.y > pa.y + 0.03) continue;
       // 同一平面上で外周がわずかに触れているだけのものは下層サポートから除外
       if (pa.y - pb.y < (h + B.halfH) * 0.24 && distXZ > sumR * 0.90) continue;
       lowers.push(B);
