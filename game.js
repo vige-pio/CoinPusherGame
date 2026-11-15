@@ -409,51 +409,14 @@ const feverLight = new THREE.PointLight(0xffaa00, 0, 25);
 feverLight.position.set(0, 8, 2);
 scene.add(feverLight);
 
-// 物理ワールド
+// 物理ワールド (剛体間および壁との衝突は120Hzカスタム解析的ソルバーで処理するため、Cannon内部は重力・減衰積分のみ担当)
 const world = new CANNON.World();
-world.gravity.set(0, -25, 0);
-world.broadphase = new CANNON.SAPBroadphase(world);
+world.gravity.set(0, -34, 0);
 world.allowSleep = false;
-world.solver.iterations = 20;
-world.solver.tolerance = 0.0001;
+world.solver.iterations = 1;
 
-const matTable = new CANNON.Material('table');
 const matPusher = new CANNON.Material('pusher');
 const matCoin = new CANNON.Material('coin');
-const matPin = new CANNON.Material('pin');
-
-world.addContactMaterial(new CANNON.ContactMaterial(matTable, matCoin, {
-  friction: 0.22,
-  restitution: 0.02,
-  contactEquationStiffness: 1e8,
-  contactEquationRelaxation: 3
-}));
-world.addContactMaterial(new CANNON.ContactMaterial(matPusher, matCoin, {
-  friction: 0.32,
-  restitution: 0.01,
-  contactEquationStiffness: 1e8,
-  contactEquationRelaxation: 3
-}));
-world.addContactMaterial(new CANNON.ContactMaterial(matCoin, matCoin, {
-  friction: 0.16,
-  restitution: 0.04,
-  contactEquationStiffness: 1e8,
-  contactEquationRelaxation: 3
-}));
-world.addContactMaterial(new CANNON.ContactMaterial(matPin, matCoin, {
-  friction: 0.04,
-  restitution: 0.45,
-  contactEquationStiffness: 1e8,
-  contactEquationRelaxation: 3
-}));
-
-// Cannon-es Cylinderの軸向き自動判定 (Y軸かZ軸か)
-const testCyl = new CANNON.Cylinder(1, 1, 0.2, 8);
-let maxCylY = 0;
-for (let i = 0; i < testCyl.vertices.length; i++) {
-  maxCylY = Math.max(maxCylY, Math.abs(testCyl.vertices[i].y));
-}
-const CYLINDER_IS_Y_ALIGNED = maxCylY < 0.5;
 
 // ============================================================================
 // 6. 筐体ジオメトリ & ギミック構築 (隙間ゼロ・めり込み防止設計)
@@ -479,15 +442,6 @@ bedMesh.position.set(0, -0.5, bedCenterZ);
 bedMesh.receiveShadow = true;
 scene.add(bedMesh);
 
-// 物理ベッドは厚みを3.0にして高速落下でも絶対に貫通しないようにする
-const bedBody = new CANNON.Body({
-  mass: 0,
-  material: matTable,
-  shape: new CANNON.Box(new CANNON.Vec3(TABLE_HALF_W, 1.5, bedDepth / 2))
-});
-bedBody.position.set(0, -1.5, bedCenterZ);
-world.addBody(bedBody);
-
 // 手前エッジのネオンライン (ここを超えると落下して獲得！)
 const edgeLineGeo = new THREE.BoxGeometry(TABLE_WIDTH, 0.14, 0.18);
 const edgeLineMat = new THREE.MeshStandardMaterial({
@@ -510,7 +464,6 @@ scene.add(edgeLineMesh);
 });
 
 // 6.2 上段プッシャーデッキ (Kinematic Body)
-// 見た目は幅12.92・高さ1.10だが、物理ボディは左右壁および下段ベッドの内部まで拡張して「隙間へのコイン挟まり」を100%排除！
 const PUSHER_VISUAL_WIDTH = 12.92;
 const PUSHER_HEIGHT = PUSHER_TOP_Y;
 const PUSHER_DEPTH = 6.2;
@@ -541,6 +494,8 @@ const pusherBody = new CANNON.Body({
   mass: 0,
   type: CANNON.Body.KINEMATIC,
   material: matPusher,
+  collisionFilterGroup: 1,
+  collisionFilterMask: 0,
   shape: new CANNON.Box(new CANNON.Vec3(TABLE_HALF_W + 0.3, PUSHER_PHYS_HALF_H, PUSHER_DEPTH / 2))
 });
 pusherBody.position.set(0, PUSHER_PHYS_Y, PUSHER_BASE_Z);
@@ -567,16 +522,7 @@ scraperWallMesh.position.set(0, PUSHER_TOP_Y + 1.1, SCRAPER_FRONT_Z - 0.45);
 scraperWallMesh.receiveShadow = true;
 scene.add(scraperWallMesh);
 
-// 物理スクレーパー壁は下端を Y=0.80 まで下げてプッシャー上面(Y=1.10)との隙間を完全にゼロにする
-const scraperWallBody = new CANNON.Body({
-  mass: 0,
-  material: matTable,
-  shape: new CANNON.Box(new CANNON.Vec3(TABLE_HALF_W + 0.3, 1.35, 0.45))
-});
-scraperWallBody.position.set(0, PUSHER_TOP_Y + 0.95, SCRAPER_FRONT_Z - 0.45);
-world.addBody(scraperWallBody);
-
-// ピンボード下端から上段プッシャーへ滑らかにコインを寝かせて送り出すスロープ (引っかかり防止)
+// ピンボード下端から上段プッシャーへ滑らかにコインを寝かせて送り出すスロープ
 const chuteGeo = new THREE.BoxGeometry(TABLE_WIDTH - 0.2, 0.3, 1.1);
 const chuteMat = new THREE.MeshStandardMaterial({
   color: 0x334155,
@@ -588,42 +534,25 @@ chuteMesh.position.set(0, PUSHER_TOP_Y + 0.95, SCRAPER_FRONT_Z + 0.15);
 chuteMesh.rotation.x = 0.65;
 scene.add(chuteMesh);
 
-const chuteBody = new CANNON.Body({
-  mass: 0,
-  material: matPin,
-  shape: new CANNON.Box(new CANNON.Vec3(TABLE_HALF_W, 0.15, 0.55))
-});
-chuteBody.position.copy(chuteMesh.position);
-chuteBody.quaternion.copy(chuteMesh.quaternion);
-world.addBody(chuteBody);
-
 // 6.4 固定サイドウォール (奥側 Z = -6.0 ~ +0.2 は完全に壁で囲う)
+const backSideGeo = new THREE.BoxGeometry(0.9, 8.5, 6.4);
+const backSideMat = new THREE.MeshStandardMaterial({
+  color: 0x1e1b4b,
+  metalness: 0.7,
+  roughness: 0.3
+});
 [-1, 1].forEach((dir) => {
   const wallX = dir * (TABLE_HALF_W + 0.45);
-  const backSideGeo = new THREE.BoxGeometry(0.9, 8.5, 6.4);
-  const backSideMat = new THREE.MeshStandardMaterial({
-    color: 0x1e1b4b,
-    metalness: 0.7,
-    roughness: 0.3
-  });
   const backSideMesh = new THREE.Mesh(backSideGeo, backSideMat);
   backSideMesh.position.set(wallX, 3.5, -2.9);
   scene.add(backSideMesh);
-
-  const backSideBody = new CANNON.Body({
-    mass: 0,
-    material: matTable,
-    shape: new CANNON.Box(new CANNON.Vec3(0.45, 4.5, 3.2))
-  });
-  backSideBody.position.copy(backSideMesh.position);
-  world.addBody(backSideBody);
 });
 
 // 6.5 サイドガード拡張壁 (Z = +0.2 ~ +5.4 の横穴をアップグレードやFEVERに応じて塞ぐ！)
 let currentSideGuardMaxZ = 0.2;
 
+const sideGuardGeo = new THREE.BoxGeometry(0.4, 1.4, 1.0);
 const sideGuards = [-1, 1].map((dir) => {
-  const geo = new THREE.BoxGeometry(0.4, 1.4, 1.0);
   const mat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x0284c7,
@@ -631,17 +560,9 @@ const sideGuards = [-1, 1].map((dir) => {
     transparent: true,
     opacity: 0.75
   });
-  const mesh = new THREE.Mesh(geo, mat);
+  const mesh = new THREE.Mesh(sideGuardGeo, mat);
   scene.add(mesh);
-
-  const body = new CANNON.Body({
-    mass: 0,
-    type: CANNON.Body.KINEMATIC,
-    material: matTable,
-    shape: new CANNON.Box(new CANNON.Vec3(0.35, 1.0, 2.6))
-  });
-  world.addBody(body);
-  return { dir, mesh, body };
+  return { dir, mesh };
 });
 
 function updateSideGuards() {
@@ -654,12 +575,9 @@ function updateSideGuards() {
   const activeLen = Math.max(0.05, maxLen * ratio);
   const targetFrontZ = 0.2 + activeLen;
   currentSideGuardMaxZ = ratio <= 0.001 ? 0.2 : targetFrontZ;
-  const bodyCenterZ = targetFrontZ - 2.6;
 
   sideGuards.forEach((sg) => {
-    const physX = sg.dir * (TABLE_HALF_W + 0.35);
     const visX = sg.dir * (TABLE_HALF_W + 0.2);
-    sg.body.position.set(physX, 0.5, ratio <= 0.001 ? -12 : bodyCenterZ);
     sg.mesh.visible = ratio > 0.001;
     sg.mesh.scale.z = activeLen;
     sg.mesh.position.set(visX, 0.6, 0.2 + activeLen / 2);
@@ -683,23 +601,6 @@ const backBoardMat = new THREE.MeshStandardMaterial({
 const backBoardMesh = new THREE.Mesh(backBoardGeo, backBoardMat);
 backBoardMesh.position.set(0, 5.7, -3.70);
 scene.add(backBoardMesh);
-
-const backBoardBody = new CANNON.Body({
-  mass: 0,
-  material: matTable,
-  shape: new CANNON.Box(new CANNON.Vec3(TABLE_HALF_W, 3.8, 0.3))
-});
-backBoardBody.position.copy(backBoardMesh.position);
-world.addBody(backBoardBody);
-
-// 前面ガラスガイド (投入したコインがピンボードから前に飛び出さないようにガイドする透明壁)
-const glassGuideBody = new CANNON.Body({
-  mass: 0,
-  material: matTable,
-  shape: new CANNON.Box(new CANNON.Vec3(TABLE_HALF_W, 3.2, 0.3))
-});
-glassGuideBody.position.set(0, 6.0, -2.20);
-world.addBody(glassGuideBody);
 
 // ピン(釘)の配置: コイン直径(1.10)に対して十分な間隔(水平2.40・斜め1.81)を確保し、釘同士の間での挟まりを100%防止！
 const PIN_RADIUS = 0.09;
@@ -748,24 +649,43 @@ const dropZoneMesh = new THREE.Mesh(dropZoneGeo, dropZoneMat);
 dropZoneMesh.position.set(0, 8.45, -2.95);
 scene.add(dropZoneMesh);
 
-// 6.7 動くチャッカーリング (スロット始動ゲート)
+// 6.7 動くチャッカーリング (スロット始動ゲート：上向き水平リング＋左右リム物理当たり判定)
+const CHACKER_Y = 3.25;
+const CHACKER_Z = -2.95;
+const CHACKER_BASE_RADIUS = 0.98;
+const CHACKER_TUBE_RADIUS = 0.12;
+
 const chackerGroup = new THREE.Group();
-const chackerRingGeo = new THREE.TorusGeometry(0.85, 0.11, 12, 28);
+// トーラスをX軸周りに回転させて「上向き（上から下へコインがくぐり抜ける水平フープ）」にする
+const chackerRingGeo = new THREE.TorusGeometry(CHACKER_BASE_RADIUS, CHACKER_TUBE_RADIUS, 16, 36);
+chackerRingGeo.rotateX(Math.PI / 2 - 0.14);
 const chackerRingMat = new THREE.MeshStandardMaterial({
   color: 0x00ffcc,
   emissive: 0x00ffcc,
-  emissiveIntensity: 1.0
+  emissiveIntensity: 1.0,
+  metalness: 0.45,
+  roughness: 0.2
 });
 const chackerRingMesh = new THREE.Mesh(chackerRingGeo, chackerRingMat);
 chackerGroup.add(chackerRingMesh);
-chackerGroup.position.set(0, 3.25, -2.85);
+
+// 左右のリムエッジ（物理当たり判定部分）を強調するバンパー球
+const chackerRimCapGeo = new THREE.SphereGeometry(CHACKER_TUBE_RADIUS * 1.25, 14, 14);
+[-1, 1].forEach((dir) => {
+  const cap = new THREE.Mesh(chackerRimCapGeo, chackerRingMat);
+  cap.position.set(dir * CHACKER_BASE_RADIUS, 0, 0);
+  chackerGroup.add(cap);
+});
+
+chackerGroup.position.set(0, CHACKER_Y, CHACKER_Z);
 scene.add(chackerGroup);
 
 let chackerTime = 0;
 let chackerFlashTimer = 0;
+let chackerVx = 0;
 
 function getChackerRadius() {
-  return 0.85 * (1 + (state.upgrades.chackerWidth - 1) * 0.14);
+  return CHACKER_BASE_RADIUS * (1 + (state.upgrades.chackerWidth - 1) * 0.14);
 }
 
 // ============================================================================
@@ -834,10 +754,74 @@ function createMedalFaceTexture() {
 
 const medalFaceTex = createMedalFaceTexture();
 
+// エメラルド（エメラルドカット・宝石バー形状）のファセットジオメトリを生成
+function createGemIngotGeometry() {
+  const geo = new THREE.BufferGeometry();
+
+  // 物理バウンディング (1.40 x 0.36 x 0.88) に完全一致する3段エメラルドカット構造
+  const xB = 0.62, zB = 0.36, cB = 0.14, yB = -0.18; // 底面（パビリオンベース）
+  const xG = 0.70, zG = 0.44, cG = 0.17, yG = 0.02;  // 中央リム（ガードル・最大幅）
+  const xT = 0.50, zT = 0.27, cT = 0.12, yT = 0.18;  // 天面（テーブル・クラウン）
+
+  function makeOctagonRing(hx, hz, chamfer, y) {
+    return [
+      [hx, y, hz - chamfer],
+      [hx - chamfer, y, hz],
+      [-hx + chamfer, y, hz],
+      [-hx, y, hz - chamfer],
+      [-hx, y, -hz + chamfer],
+      [-hx + chamfer, y, -hz],
+      [hx - chamfer, y, -hz],
+      [hx, y, -hz + chamfer]
+    ];
+  }
+
+  const ringB = makeOctagonRing(xB, zB, cB, yB);
+  const ringG = makeOctagonRing(xG, zG, cG, yG);
+  const ringT = makeOctagonRing(xT, zT, cT, yT);
+  const topCenter = [0, yT, 0];
+  const botCenter = [0, yB, 0];
+
+  const positions = [];
+  function addTri(a, b, c) {
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  }
+
+  for (let i = 0; i < 8; i++) {
+    const next = (i + 1) % 8;
+
+    // 1) 上面テーブル（8分割ファセット）
+    addTri(topCenter, ringT[i], ringT[next]);
+
+    // 2) クラウン斜面（ガードル〜テーブル間のステップカット＆スターファセット）
+    const midCrown = [
+      (ringG[i][0] + ringG[next][0] + ringT[i][0] + ringT[next][0]) * 0.25,
+      (yG + yT) * 0.5 + 0.012,
+      (ringG[i][2] + ringG[next][2] + ringT[i][2] + ringT[next][2]) * 0.25
+    ];
+    addTri(ringG[i], ringG[next], midCrown);
+    addTri(ringG[next], ringT[next], midCrown);
+    addTri(ringT[next], ringT[i], midCrown);
+    addTri(ringT[i], ringG[i], midCrown);
+
+    // 3) パビリオン下部斜面（底面〜ガードル間のステップカット）
+    addTri(ringB[i], ringB[next], ringG[next]);
+    addTri(ringB[i], ringG[next], ringG[i]);
+
+    // 4) 底面
+    addTri(botCenter, ringB[next], ringB[i]);
+  }
+
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 // 共有ジオメトリ・マテリアルキャッシュ (薄型メダル)
 const coinGeoNormal = new THREE.CylinderGeometry(COIN_RADIUS, COIN_RADIUS, COIN_HEIGHT, 28);
 const orbGeo = new THREE.SphereGeometry(ORB_RADIUS, 24, 24);
-const ingotGeo = new THREE.BoxGeometry(1.40, 0.36, 0.88);
+const ingotGeo = createGemIngotGeometry();
+const ingotEdgesGeo = new THREE.EdgesGeometry(ingotGeo, 12);
 
 // 側面(ギザエッジ)と表裏面でコントラストを付けて薄いメダルでも重なりがくっきり見えるようにする
 const tierMaterials = COIN_TIERS.map((t) => {
@@ -922,31 +906,127 @@ const orbMaterial = new THREE.MeshStandardMaterial({
   roughness: 0.12
 });
 
-const ingotMaterial = new THREE.MeshStandardMaterial({
-  color: 0x38bdf8,
-  emissive: 0x0284c7,
-  emissiveIntensity: 0.45,
-  metalness: 0.95,
-  roughness: 0.05
+const ingotMaterial = new THREE.MeshPhysicalMaterial({
+  color: 0x10b981,
+  emissive: 0x047857,
+  emissiveIntensity: 0.55,
+  metalness: 0.16,
+  roughness: 0.04,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.02,
+  reflectivity: 1.0,
+  flatShading: true
 });
 
-function createCylinderBody(radius, height, mass) {
-  // Cannon-es内部のConvexPolyhedron同士の反発バグ(薄板が跳ねる現象)を無効化し、
-  // 重厚な金属メダル専用の解析的物理ソルバーで100%制御する
-  const shape = new CANNON.Sphere(radius * 0.5);
-  const body = new CANNON.Body({
-    mass,
-    material: matCoin,
-    linearDamping: 0.15,
-    angularDamping: 0.5,
-    collisionFilterGroup: 2,
-    collisionFilterMask: 0
-  });
-  body.addShape(shape);
-  return body;
+const ingotEdgeMaterial = new THREE.LineBasicMaterial({
+  color: 0xa7f3d0,
+  transparent: true,
+  opacity: 0.88
+});
+
+const objectPools = {
+  coin: [],
+  orb: [],
+  ingot: []
+};
+
+const sharedCoinShape = new CANNON.Sphere(COIN_RADIUS * 0.5);
+const sharedOrbShape = new CANNON.Sphere(ORB_RADIUS);
+const sharedIngotShape = new CANNON.Box(new CANNON.Vec3(0.70, 0.18, 0.44));
+
+function createDynamicObject(type, tierIdx) {
+  let mesh;
+  let body;
+  let radius = COIN_RADIUS;
+  let halfH = COIN_HEIGHT / 2;
+
+  if (type === 'orb') {
+    radius = ORB_RADIUS;
+    halfH = ORB_RADIUS;
+    mesh = new THREE.Mesh(orbGeo, orbMaterial);
+    body = new CANNON.Body({
+      mass: 3.0,
+      material: matCoin,
+      shape: sharedOrbShape,
+      linearDamping: 0.15,
+      angularDamping: 0.3,
+      collisionFilterGroup: 2,
+      collisionFilterMask: 0
+    });
+  } else if (type === 'ingot') {
+    radius = 0.66;
+    halfH = 0.18;
+    mesh = new THREE.Mesh(ingotGeo, ingotMaterial);
+    const edgeLines = new THREE.LineSegments(ingotEdgesGeo, ingotEdgeMaterial);
+    mesh.add(edgeLines);
+    body = new CANNON.Body({
+      mass: 4.5,
+      material: matCoin,
+      shape: sharedIngotShape,
+      linearDamping: 0.2,
+      angularDamping: 0.4,
+      collisionFilterGroup: 2,
+      collisionFilterMask: 0
+    });
+  } else {
+    mesh = new THREE.Mesh(coinGeoNormal, tierMaterials[tierIdx]);
+    body = new CANNON.Body({
+      mass: 1.0,
+      material: matCoin,
+      shape: sharedCoinShape,
+      linearDamping: 0.15,
+      angularDamping: 0.5,
+      collisionFilterGroup: 2,
+      collisionFilterMask: 0
+    });
+  }
+
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+
+  return {
+    mesh,
+    body,
+    type,
+    value: 1,
+    tierIdx,
+    radius,
+    halfH,
+    inPinboard: false,
+    inTower: false,
+    towerInitY: 0,
+    towerBaseLayer: false,
+    towerGradX: 0,
+    towerGradZ: 0,
+    yaw: 0,
+    cosYaw: 1,
+    sinYaw: 0,
+    gradX: 0,
+    gradZ: 0,
+    normScale: 1,
+    stackLoad: 0,
+    supportCoins: [],
+    slidingOnSlope: false,
+    orbSlopeGradX: 0,
+    orbSlopeGradZ: 0,
+    grounded: false,
+    pushed: false,
+    directPusher: false,
+    prevX: 0,
+    prevZ: 0,
+    stepDx: 0,
+    stepDz: 0,
+    chackerChecked: false,
+    enteredChackerTop: false,
+    chackerPassed: false,
+    stuckTimer: 0,
+    spawnTime: 0
+  };
 }
 
 // スポーン位置が既存オブジェクトと重ならないように微調整するヘルパー
+const spawnPosTemp = { x: 0, y: 0, z: 0 };
+
 function findNonOverlappingSpawnPos(x, y, z, radius, halfH, standUp) {
   let tx = x;
   let ty = y;
@@ -987,7 +1067,10 @@ function findNonOverlappingSpawnPos(x, y, z, radius, halfH, standUp) {
     }
     if (!hit) break;
   }
-  return { x: tx, y: ty, z: tz };
+  spawnPosTemp.x = tx;
+  spawnPosTemp.y = ty;
+  spawnPosTemp.z = tz;
+  return spawnPosTemp;
 }
 
 function spawnCoin({
@@ -997,11 +1080,19 @@ function spawnCoin({
   type = 'coin', // 'coin' | 'orb' | 'ingot'
   standUp = false,
   customValue = null,
-  exactPos = false
+  exactPos = false,
+  inTower = false,
+  towerGradX = 0,
+  towerGradZ = 0,
+  towerInitY = null,
+  towerBaseLayer = false
 } = {}) {
-  // オブジェクト上限を超える場合は最も古い通常コインを回収
+  // オブジェクト上限を超える場合は最も古い通常コイン（タワー構成コイン以外を優先）を回収
   if (activeObjects.length >= MAX_ACTIVE_OBJECTS) {
-    const oldIdx = activeObjects.findIndex((o) => o.type === 'coin');
+    let oldIdx = activeObjects.findIndex((o) => o.type === 'coin' && !o.inTower);
+    if (oldIdx === -1) {
+      oldIdx = activeObjects.findIndex((o) => o.type === 'coin');
+    }
     if (oldIdx !== -1) {
       removeObjectAt(oldIdx);
     }
@@ -1009,92 +1100,91 @@ function spawnCoin({
 
   const tierIdx = getTierIndex();
   const baseVal = getBaseCoinValue();
-  let mesh;
-  let body;
-  let value = customValue ?? baseVal;
-  let radius = COIN_RADIUS;
-  let halfH = COIN_HEIGHT / 2;
+  const pool = objectPools[type];
+  const obj = pool && pool.length > 0 ? pool.pop() : createDynamicObject(type, tierIdx);
 
   if (type === 'orb') {
-    radius = ORB_RADIUS;
-    halfH = ORB_RADIUS;
-    mesh = new THREE.Mesh(orbGeo, orbMaterial);
-    body = new CANNON.Body({
-      mass: 3.0,
-      material: matCoin,
-      shape: new CANNON.Sphere(ORB_RADIUS),
-      linearDamping: 0.15,
-      angularDamping: 0.3,
-      collisionFilterGroup: 2,
-      collisionFilterMask: 0
-    });
-    value = baseVal * 25;
+    obj.value = customValue ?? baseVal * 25;
   } else if (type === 'ingot') {
-    radius = 0.66;
-    halfH = 0.18;
-    mesh = new THREE.Mesh(ingotGeo, ingotMaterial);
-    body = new CANNON.Body({
-      mass: 4.5,
-      material: matCoin,
-      shape: new CANNON.Box(new CANNON.Vec3(0.70, 0.18, 0.44)),
-      linearDamping: 0.2,
-      angularDamping: 0.4,
-      collisionFilterGroup: 2,
-      collisionFilterMask: 0
-    });
-    value = baseVal * 50;
+    obj.value = customValue ?? baseVal * 50;
   } else {
-    mesh = new THREE.Mesh(coinGeoNormal, tierMaterials[tierIdx]);
-    body = createCylinderBody(COIN_RADIUS, COIN_HEIGHT, 1.0);
+    obj.value = customValue ?? baseVal;
+    if (obj.tierIdx !== tierIdx) {
+      obj.tierIdx = tierIdx;
+      obj.mesh.material = tierMaterials[tierIdx];
+    }
   }
 
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  scene.add(mesh);
-
-  const safePos = exactPos
-    ? { x, y, z }
-    : findNonOverlappingSpawnPos(x, y, z, radius, halfH, standUp && type === 'coin');
-  body.position.set(safePos.x, safePos.y, safePos.z);
-
+  const { mesh, body, radius, halfH } = obj;
   const enterPinboard = Boolean(standUp && type === 'coin');
 
+  let sx = x;
+  let sy = y;
+  let sz = z;
+  if (!exactPos) {
+    const safePos = findNonOverlappingSpawnPos(x, y, z, radius, halfH, enterPinboard);
+    sx = safePos.x;
+    sy = safePos.y;
+    sz = safePos.z;
+  }
+
+  body.position.set(sx, sy, sz);
+  body.previousPosition.set(sx, sy, sz);
+  body.interpolatedPosition.set(sx, sy, sz);
+  body.angularVelocity.set(0, 0, 0);
+  body.force.set(0, 0, 0);
+  body.torque.set(0, 0, 0);
+
+  const initYaw = Math.random() * Math.PI * 2;
   if (enterPinboard) {
     // ピンボードを転がり落ちるように縦向きにスポーン (Z軸を法線にする)
-    body.quaternion.setFromEuler(
-      Math.PI / 2,
-      0,
-      (Math.random() - 0.5) * 0.2
-    );
+    body.quaternion.setFromEuler(Math.PI / 2, 0, (Math.random() - 0.5) * 0.2);
     body.velocity.set((Math.random() - 0.5) * 1.2, -2.5, 0);
   } else {
     // 水平にスポーン
-    body.quaternion.setFromEuler(0, Math.random() * Math.PI * 2, 0);
+    body.quaternion.setFromEuler(0, initYaw, 0);
+    body.velocity.set(0, 0, 0);
   }
 
+  obj.inPinboard = enterPinboard;
+  obj.inTower = Boolean(inTower);
+  obj.towerInitY = towerInitY ?? sy;
+  obj.towerBaseLayer = Boolean(towerBaseLayer);
+  obj.towerGradX = towerGradX;
+  obj.towerGradZ = towerGradZ;
+  obj.yaw = initYaw;
+  obj.cosYaw = Math.cos(initYaw);
+  obj.sinYaw = Math.sin(initYaw);
+  obj.gradX = towerGradX;
+  obj.gradZ = towerGradZ;
+  obj.normScale = 1;
+  obj.stackLoad = 0;
+  obj.supportCoins.length = 0;
+  obj.slidingOnSlope = false;
+  obj.orbSlopeGradX = 0;
+  obj.orbSlopeGradZ = 0;
+  obj.grounded = Boolean(exactPos);
+  obj.pushed = false;
+  obj.directPusher = false;
+  obj.prevX = sx;
+  obj.prevZ = sz;
+  obj.stepDx = 0;
+  obj.stepDz = 0;
+  obj.chackerChecked = false;
+  obj.enteredChackerTop = false;
+  obj.chackerPassed = false;
+  obj.stuckTimer = 0;
+  obj.spawnTime = performance.now();
+
+  if (inTower && (type === 'coin' || type === 'ingot')) {
+    applyDeckCoinOrientation(obj, towerGradX, towerGradZ);
+  }
+
+  mesh.position.copy(body.position);
+  mesh.quaternion.copy(body.quaternion);
+  scene.add(mesh);
   world.addBody(body);
 
-  const obj = {
-    mesh,
-    body,
-    type,
-    value,
-    tierIdx,
-    radius,
-    halfH,
-    inPinboard: enterPinboard,
-    yaw: Math.random() * Math.PI * 2,
-    gradX: 0,
-    gradZ: 0,
-    tiltX: 0,
-    tiltZ: 0,
-    stackLoad: 0,
-    supportCoins: [],
-    grounded: Boolean(exactPos),
-    chackerChecked: false,
-    stuckTimer: 0,
-    spawnTime: performance.now()
-  };
   activeObjects.push(obj);
   return obj;
 }
@@ -1104,7 +1194,11 @@ function removeObjectAt(idx) {
   if (!obj) return;
   scene.remove(obj.mesh);
   world.removeBody(obj.body);
+  obj.supportCoins.length = 0;
   activeObjects.splice(idx, 1);
+  if (objectPools[obj.type]) {
+    objectPools[obj.type].push(obj);
+  }
 }
 
 // 初期フィールドのコイン整列配置 (本物のメダルゲームのように薄く重厚に敷き詰める)
@@ -1170,29 +1264,38 @@ function spawnCoinTower(centerX = 0, centerZ = 2.6) {
 }
 
 // 盤面クリア完了後に実際にコインタワーをテーブル面(BED_TOP_Y)から建設する関数
-// （中央の芯を持たない中空構造で、半枚ずつ互い違いに噛み合う細長い18段バベル式円筒タワーを構築）
+// （中央に明確な空洞を持つ中空円筒構造：円周(半径0.95)に沿ってメダルをうろこ状に重ねながら螺旋状に巻き上げるバベルタワー）
 function buildTowerStructure(centerX = 0, centerZ = 2.6) {
-  const layers = 18; // 細長くそびえ立つ18段タワー
-  const outerCount = 6; // 1周6枚のスリムな円環（中央の芯なし）
-  const outerRadius = 1.105; // 同一層の隣接コイン同士(弦長1.105 > 1.10)が反発せずピタッと細い円筒を描く半径
+  const turns = 20; // 螺旋20周分（高くそびえ立つ中空バベルタワー）
+  const coinsPerTurn = 9; // 1周あたり9枚のメダルが円周上で重なり合いながら1段分上昇
+  const spiralRadius = 0.95; // メダル半径(0.55)より大きい円周半径にすることで、中央に直径約0.80の明確な空洞を設ける
+  const totalCoins = turns * coinsPerTurn;
 
-  for (let l = 0; l < layers; l++) {
-    const y = BED_TOP_Y + COIN_HEIGHT / 2 + l * COIN_HEIGHT;
-    const baseTwist = Math.floor(l / 2) * 0.04;
+  for (let idx = 0; idx < totalCoins; idx++) {
+    const turnProgress = idx / coinsPerTurn;
+    const y = BED_TOP_Y + COIN_HEIGHT / 2 + turnProgress * COIN_HEIGHT;
+    // 1周ごとにわずかに位相をずらすことで、バベル実機特有の「螺旋の筋（らせん模様）」が側面に浮かび上がる
+    const angle = turnProgress * Math.PI * 2 + Math.floor(turnProgress) * 0.16;
 
-    // 外周バベルリングのみ（中央の芯なし・1段ごとにメダル半個分 = 0.5ピッチずつ互い違いにずらしてレンガ状に噛み合わせる）
-    const halfPitchShift = (l % 2) * 0.5;
-    for (let i = 0; i < outerCount; i++) {
-      const angle = ((i + halfPitchShift) / outerCount) * Math.PI * 2 + baseTwist;
-      spawnCoin({
-        x: centerX + Math.cos(angle) * outerRadius,
-        y,
-        z: centerZ + Math.sin(angle) * outerRadius,
-        type: 'coin',
-        customValue: getBaseCoinValue() * 3,
-        exactPos: true
-      });
-    }
+    // 螺旋の進行方向（円周接線方向）に沿って1枚前のメダルにわずかに乗り上げるうろこ傾斜を付与
+    const tx = -Math.sin(angle);
+    const tz = Math.cos(angle);
+    const towerGradX = tx * 0.11;
+    const towerGradZ = tz * 0.11;
+
+    spawnCoin({
+      x: centerX + Math.cos(angle) * spiralRadius,
+      y,
+      z: centerZ + Math.sin(angle) * spiralRadius,
+      type: 'coin',
+      customValue: getBaseCoinValue() * 3,
+      exactPos: true,
+      inTower: true,
+      towerInitY: y,
+      towerBaseLayer: idx < coinsPerTurn,
+      towerGradX,
+      towerGradZ
+    });
   }
 }
 
@@ -1216,15 +1319,20 @@ function getCurrentCPS() {
   while (recentEarnings.length > 0 && now - recentEarnings[0].time > 3000) {
     recentEarnings.shift();
   }
-  const sum = recentEarnings.reduce((acc, e) => acc + e.amount, 0);
+  let sum = 0;
+  for (let i = 0; i < recentEarnings.length; i++) {
+    sum += recentEarnings[i].amount;
+  }
   return sum / 3;
 }
 
+const tempProjVec = new THREE.Vector3();
+
 function projectToScreen(vec3) {
-  const v = vec3.clone().project(camera);
+  tempProjVec.copy(vec3).project(camera);
   return {
-    x: (v.x * 0.5 + 0.5) * window.innerWidth,
-    y: (-v.y * 0.5 + 0.5) * window.innerHeight
+    x: (tempProjVec.x * 0.5 + 0.5) * window.innerWidth,
+    y: (-tempProjVec.y * 0.5 + 0.5) * window.innerHeight
   };
 }
 
@@ -1247,7 +1355,7 @@ let slotSpinning = false;
 let feverTimeRemaining = 0;
 let feverRainAccum = 0;
 
-const SYMBOLS = ['777', 'ORB', 'TOW', 'ING', 'WIN', '111'];
+const REEL_SPIN_POOL = ['7', '🔮', '🏰', '🪙', '💎'];
 const reelEls = [
   document.getElementById('reel-0'),
   document.getElementById('reel-1'),
@@ -1289,7 +1397,7 @@ function startNextSlotSpin() {
     outcome = 'TOW'; // メダルタワー召喚（超巨大タワー化に伴い出現率を調整）
     finalReels = ['🏰', '🏰', '🏰'];
   } else if (roll < 0.56 + orbBonus) {
-    outcome = 'ING'; // ダイヤインゴット召喚
+    outcome = 'ING'; // エメラルド召喚
     finalReels = ['💎', '💎', '💎'];
   } else if (roll < 0.82) {
     outcome = 'SHOWER'; // コインシャワー
@@ -1301,12 +1409,12 @@ function startNextSlotSpin() {
   }
 
   const spinInterval = setInterval(() => {
-    const pool = ['7', '🔮', '🏰', '🪙', '💎'];
-    reelEls.forEach((r) => {
+    for (let i = 0; i < reelEls.length; i++) {
+      const r = reelEls[i];
       if (r.classList.contains('spinning')) {
-        r.textContent = pool[Math.floor(Math.random() * pool.length)];
+        r.textContent = REEL_SPIN_POOL[Math.floor(Math.random() * REEL_SPIN_POOL.length)];
       }
-    });
+    }
   }, 75);
 
   [450, 850, 1250].forEach((delay, idx) => {
@@ -1330,6 +1438,7 @@ function resolveSlotOutcome(outcome) {
     sfx.slotWin(true);
     const dur = 20 + state.vipUpgrades.feverDuration * 4;
     feverTimeRemaining = Math.max(feverTimeRemaining, dur);
+    updateSideGuards();
     slotStatusEl.textContent = `🔥 777大当たり!! FEVER ${dur}秒突入!!`;
     createFloatingPopup('🔥 777 SUPER FEVER!! 🔥', window.innerWidth * 0.5, window.innerHeight * 0.35, '#ff2a85');
   } else if (outcome === 'ORB') {
@@ -1341,7 +1450,7 @@ function resolveSlotOutcome(outcome) {
     spawnCoinTower((Math.random() - 0.5) * 3.5, 2.6);
   } else if (outcome === 'ING') {
     sfx.slotWin(false);
-    slotStatusEl.textContent = '💎 ダイヤインゴット×2 降臨!!';
+    slotStatusEl.textContent = '💎 エメラルド×2 降臨!!';
     for (let i = -1; i <= 1; i += 2) {
       spawnCoin({ x: i * 2.2, y: 2.8, z: -1.2, type: 'ingot', customValue: baseVal * 50 });
     }
@@ -1496,6 +1605,7 @@ function applyRoulettePrize(prize) {
   } else if (prize.type === 'FEVER') {
     const dur = 25 + state.vipUpgrades.feverDuration * 4;
     feverTimeRemaining += dur;
+    updateSideGuards();
     rouletteResultEl.textContent = `🔥 SUPER FEVER +${dur}秒 発動!!`;
   } else if (prize.type === 'VIP') {
     state.vipChips += 2;
@@ -1598,10 +1708,11 @@ window.addEventListener('keydown', (e) => {
 
 // アクティブスキル管理
 const skillCooldowns = {
-  shake: { remain: 0, max: 12, btn: document.getElementById('skill-shake'), cdEl: document.getElementById('cd-shake') },
-  magnet: { remain: 0, max: 22, btn: document.getElementById('skill-magnet'), cdEl: document.getElementById('cd-magnet') },
-  tower: { remain: 0, max: 35, btn: document.getElementById('skill-tower'), cdEl: document.getElementById('cd-tower') }
+  shake: { remain: 0, max: 12, btn: document.getElementById('skill-shake'), cdEl: document.getElementById('cd-shake'), lastText: '' },
+  magnet: { remain: 0, max: 22, btn: document.getElementById('skill-magnet'), cdEl: document.getElementById('cd-magnet'), lastText: '' },
+  tower: { remain: 0, max: 35, btn: document.getElementById('skill-tower'), cdEl: document.getElementById('cd-tower'), lastText: '' }
 };
+const skillList = Object.values(skillCooldowns);
 
 let cameraShakeIntensity = 0;
 
@@ -1750,8 +1861,8 @@ function buildCategoryList(containerId, defs, lvlStore, isVip) {
 }
 
 function refreshShopLists() {
-  shopDomRefs.forEach((ref) => {
-    const { def, lvlStore, isVip, itemEl, lvlEl, effectEl, btnEl } = ref;
+  for (let i = 0; i < shopDomRefs.length; i++) {
+    const { def, lvlStore, isVip, itemEl, lvlEl, effectEl, btnEl } = shopDomRefs[i];
     const lvl = lvlStore[def.id] || 0;
     const isMax = lvl >= def.maxLevel;
     const cost = getUpgradeCost(def, lvl);
@@ -1763,7 +1874,7 @@ function refreshShopLists() {
     effectEl.textContent = def.effectText(lvl);
     btnEl.disabled = !canAfford;
     btnEl.textContent = isMax ? 'MAX' : `${formatNumber(cost)} ${isVip ? 'VIP' : '🪙'}`;
-  });
+  }
 }
 
 // 転生で獲得可能なVIPチップ計算
@@ -1786,7 +1897,7 @@ document.getElementById('btn-prestige').addEventListener('click', () => {
 
   // フィールドのコインをリセットして再配置
   while (activeObjects.length > 0) {
-    removeObjectAt(0);
+    removeObjectAt(activeObjects.length - 1);
   }
   seedInitialTable();
   updateSideGuards();
@@ -1797,11 +1908,13 @@ document.getElementById('btn-prestige').addEventListener('click', () => {
   createFloatingPopup(`👑 カジノ転生完了!! +${gain} VIPチップ!`, window.innerWidth * 0.5, window.innerHeight * 0.4, '#e879f9');
 });
 
-// タブ切り替え
-document.querySelectorAll('.tab-btn').forEach((btn) => {
+// タブ切り替え (DOM参照をキャッシュ)
+const tabBtns = Array.from(document.querySelectorAll('.tab-btn'));
+const tabContents = Array.from(document.querySelectorAll('.tab-content'));
+tabBtns.forEach((btn) => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
-    document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
+    for (let i = 0; i < tabBtns.length; i++) tabBtns[i].classList.remove('active');
+    for (let i = 0; i < tabContents.length; i++) tabContents[i].classList.remove('active');
     btn.classList.add('active');
     document.getElementById(btn.dataset.tab).classList.add('active');
   });
@@ -1830,6 +1943,7 @@ document.getElementById('btn-reset').addEventListener('click', () => {
 // ============================================================================
 const hudCoins = document.getElementById('hud-coins');
 const hudCoinVal = document.getElementById('hud-coin-val');
+const hudCpsVal = document.getElementById('hud-cps-val');
 const hudCps = document.getElementById('hud-cps');
 const hudVip = document.getElementById('hud-vip');
 const hudVipMult = document.getElementById('hud-vip-mult');
@@ -1842,18 +1956,29 @@ const tierSub = document.getElementById('tier-sub');
 const presLifetime = document.getElementById('pres-lifetime');
 const presGain = document.getElementById('pres-gain');
 const btnPrestige = document.getElementById('btn-prestige');
+const orbDots = [
+  document.getElementById('orb-0'),
+  document.getElementById('orb-1'),
+  document.getElementById('orb-2')
+];
 
 function updateUI() {
+  const baseValStr = formatNumber(getBaseCoinValue());
+  const cpsStr = formatNumber(getCurrentCPS());
   hudCoins.textContent = formatNumber(state.coins);
-  hudCoinVal.textContent = formatNumber(getBaseCoinValue());
-  hudCps.innerHTML = `獲得レート: ${formatNumber(getCurrentCPS())} /秒 | 1枚価値: <span id="hud-coin-val">${formatNumber(getBaseCoinValue())}</span>`;
+  if (hudCpsVal && hudCoinVal) {
+    hudCpsVal.textContent = cpsStr;
+    hudCoinVal.textContent = baseValStr;
+  } else {
+    hudCps.textContent = `獲得レート: ${cpsStr} /秒 | 1枚価値: ${baseValStr}`;
+  }
   hudVip.textContent = formatNumber(state.vipChips);
   hudVipMult.textContent = `永続倍率: x${formatNumber(getVipMultiplier())}`;
   hudJackpot.textContent = formatNumber(state.jackpotPool);
 
   // オーブスロット表示
   for (let i = 0; i < 3; i++) {
-    const dot = document.getElementById(`orb-${i}`);
+    const dot = orbDots[i];
     if (dot) dot.classList.toggle('filled', i < state.orbsCollected);
   }
 
@@ -1882,9 +2007,6 @@ let saveAccum = 0;
 let physicsAccum = 0;
 let lastTime = performance.now();
 
-// 重みのある落下感にするため重力を強めに設定
-world.gravity.set(0, -34, 0);
-
 const tempEuler = new THREE.Euler();
 const tempQuat = new THREE.Quaternion();
 const tempQuatYaw = new THREE.Quaternion();
@@ -1898,13 +2020,33 @@ const DISK_SAMPLE_DIRS = Array.from({ length: 8 }, (_, k) => {
   return { ux: Math.cos(a), uz: Math.sin(a) };
 });
 
-// メダルの姿勢更新（ワールド空間の接触面勾配 gradX, gradZ とコイン自身のスピン角 yaw を分離して合成）
+// ダイヤインゴット (1.40 x 0.36 x 0.88) のローカル底面サンプル点キャッシュ
+const INGOT_HALF_X = 0.70;
+const INGOT_HALF_Y = 0.18;
+const INGOT_HALF_Z = 0.44;
+const INGOT_SAMPLE_LOCAL = [
+  { lx: -0.65, lz: -0.40 },
+  { lx: 0.0, lz: -0.40 },
+  { lx: 0.65, lz: -0.40 },
+  { lx: -0.65, lz: 0.0 },
+  { lx: 0.65, lz: 0.0 },
+  { lx: -0.65, lz: 0.40 },
+  { lx: 0.0, lz: 0.40 },
+  { lx: 0.65, lz: 0.40 },
+  { lx: -0.34, lz: -0.21 },
+  { lx: 0.34, lz: -0.21 },
+  { lx: -0.34, lz: 0.21 },
+  { lx: 0.34, lz: 0.21 }
+];
+
+// メダルおよびダイヤインゴットの姿勢更新（ワールド空間の接触面勾配 gradX, gradZ と自身のスピン角 yaw を分離して合成）
 // ※従来の Euler('YXZ') のように yaw によって傾き方向がねじれる不具合を完全に排除し、
-//   どの向きに回転しているコインでも必ず接触面の3D法線ベクトルに沿って正確に傾くようにする
+//   どの向きに回転しているオブジェクトでも必ず接触面の3D法線ベクトルに沿って正確に傾くようにする
 function applyDeckCoinOrientation(obj, targetGradX, targetGradZ) {
-  if (obj.type !== 'coin') return;
-  obj.gradX += (targetGradX - obj.gradX) * 0.42;
-  obj.gradZ += (targetGradZ - obj.gradZ) * 0.42;
+  if (obj.type !== 'coin' && obj.type !== 'ingot') return;
+  const smooth = obj.type === 'ingot' ? 0.36 : 0.44;
+  obj.gradX += (targetGradX - obj.gradX) * smooth;
+  obj.gradZ += (targetGradZ - obj.gradZ) * smooth;
 
   // 平面 Y(x, z) = y0 + gradX*(x - x0) + gradZ*(z - z0) の上向き単位法線ベクトル N = normalize(-gradX, 1, -gradZ)
   const gx = obj.gradX;
@@ -1912,7 +2054,7 @@ function applyDeckCoinOrientation(obj, targetGradX, targetGradZ) {
   const invLen = 1 / Math.sqrt(1 + gx * gx + gz * gz);
   tempNormal.set(-gx * invLen, invLen, -gz * invLen);
 
-  // 1) コイン自身の軸周りスピン (yaw)
+  // 1) オブジェクト自身のY軸周りスピン (yaw)
   tempQuatYaw.setFromAxisAngle(UP_AXIS, obj.yaw);
   // 2) ワールド空間での傾き回転 (UP_AXIS -> 法線ベクトル tempNormal)
   tempQuatTilt.setFromUnitVectors(UP_AXIS, tempNormal);
@@ -1921,39 +2063,268 @@ function applyDeckCoinOrientation(obj, targetGradX, targetGradZ) {
 
   obj.body.quaternion.set(tempQuat.x, tempQuat.y, tempQuat.z, tempQuat.w);
   obj.body.angularVelocity.set(0, 0, 0);
+  obj.cosYaw = Math.cos(obj.yaw);
+  obj.sinYaw = Math.sin(obj.yaw);
 }
 
-// 指定したワールド座標 (wx, wz) における下層メダル群＋盤面の高さを正確に計算するヘルパー
+// 120Hz 物理ソルバー用 事前確保ワークバッファ（GC負荷を完全ゼロ化）
+const fpTemp1 = { qx: 0, qz: 0, uXZ: 0, ux: 0, uz: 1, inside: false, bevel: 1.0 };
+const fpTemp2 = { qx: 0, qz: 0, uXZ: 0, ux: 0, uz: 1, inside: false, bevel: 1.0 };
+const contactTemp = { overlapXZ: 0, nx: 0, nz: 1, distXZ: 0, torqueA: 0, torqueB: 0 };
+const supportSampleTemp = { h: 0, coin: null };
+
+const pinboardObjects = [];
+const deckObjects = [];
+const lowersBuffer = [];
+const highPtsBuffer = [];
+
+const samplePtsPool = [];
+let samplePtsLen = 0;
+function pushSamplePt(ox, oz, h, coin) {
+  let pt = samplePtsPool[samplePtsLen];
+  if (!pt) {
+    pt = { ox: 0, oz: 0, h: 0, coin: null };
+    samplePtsPool.push(pt);
+  }
+  pt.ox = ox;
+  pt.oz = oz;
+  pt.h = h;
+  pt.coin = coin;
+  samplePtsLen++;
+}
+
+const orbContactsPool = [];
+let orbContactsLen = 0;
+function pushOrbContact(B, reqCenterY, ox, oz, vertOffset, bgx, bgz) {
+  let c = orbContactsPool[orbContactsLen];
+  if (!c) {
+    c = { B: null, reqCenterY: 0, ox: 0, oz: 0, vertOffset: 0, bgx: 0, bgz: 0 };
+    orbContactsPool.push(c);
+  }
+  c.B = B;
+  c.reqCenterY = reqCenterY;
+  c.ox = ox;
+  c.oz = oz;
+  c.vertOffset = vertOffset;
+  c.bgx = bgx;
+  c.bgz = bgz;
+  orbContactsLen++;
+}
+
+// オブジェクトB（円柱メダル または 回転直方体インゴット）のXZ平面フットプリントに対する
+// ワールド座標 (wx, wz) からの最近接点・はみ出し距離・面取り係数を正確に計算するヘルパー
+function getClosestPointOnFootprintXZ(B, wx, wz, out = fpTemp1) {
+  const pb = B.body.position;
+  const bx = wx - pb.x;
+  const bz = wz - pb.z;
+
+  if (B.type === 'ingot') {
+    const cosY = B.cosYaw !== undefined ? B.cosYaw : Math.cos(B.yaw || 0);
+    const sinY = B.sinYaw !== undefined ? B.sinYaw : Math.sin(B.yaw || 0);
+    // Bのローカル座標系へ変換
+    const lx = bx * cosY + bz * sinY;
+    const lz = -bx * sinY + bz * cosY;
+    const cx = Math.max(-INGOT_HALF_X, Math.min(INGOT_HALF_X, lx));
+    const cz = Math.max(-INGOT_HALF_Z, Math.min(INGOT_HALF_Z, lz));
+    const dlx = lx - cx;
+    const dlz = lz - cz;
+    const uXZ = Math.hypot(dlx, dlz);
+    const qx = pb.x + cx * cosY - cz * sinY;
+    const qz = pb.z + cx * sinY + cz * cosY;
+    let ux = 0;
+    let uz = 1;
+    if (uXZ > 0.0001) {
+      ux = (wx - qx) / uXZ;
+      uz = (wz - qz) / uXZ;
+    } else {
+      const distToX = INGOT_HALF_X - Math.abs(lx);
+      const distToZ = INGOT_HALF_Z - Math.abs(lz);
+      if (distToX < distToZ) {
+        const sx = lx >= 0 ? 1 : -1;
+        ux = sx * cosY;
+        uz = sx * sinY;
+      } else {
+        const sz = lz >= 0 ? 1 : -1;
+        ux = -sz * sinY;
+        uz = sz * cosY;
+      }
+    }
+    const inside = uXZ <= 0.0001;
+    let bevel = 1.0;
+    if (inside) {
+      const normEdge = Math.max(Math.abs(lx) / INGOT_HALF_X, Math.abs(lz) / INGOT_HALF_Z);
+      if (normEdge > 0.90) {
+        bevel = Math.max(0, (1.0 - normEdge) / 0.10);
+      }
+    }
+    out.qx = qx;
+    out.qz = qz;
+    out.uXZ = uXZ;
+    out.ux = ux;
+    out.uz = uz;
+    out.inside = inside;
+    out.bevel = bevel;
+    return out;
+  }
+
+  // 円柱メダル / オーブ
+  const bDist = Math.hypot(bx, bz);
+  const r = B.radius;
+  let ux = 0;
+  let uz = 1;
+  if (bDist > 0.0001) {
+    ux = bx / bDist;
+    uz = bz / bDist;
+  }
+  const inside = bDist <= r;
+  const clampedR = Math.min(bDist, r);
+  out.qx = pb.x + ux * clampedR;
+  out.qz = pb.z + uz * clampedR;
+  out.uXZ = Math.max(0, bDist - r);
+  out.ux = ux;
+  out.uz = uz;
+  out.inside = inside;
+  out.bevel = inside && bDist > r * 0.91 ? Math.max(0, (r - bDist) / (r * 0.09)) : 1.0;
+  return out;
+}
+
+// 2つのオブジェクト A, B 間のXZ水平衝突情報（重なり量 overlapXZ・法線 (nx, nz)・インゴット回転モーメント腕）を算出
+function computeHorizontalContactXZ(A, B) {
+  const pa = A.body.position;
+  const pb = B.body.position;
+  const dx = pb.x - pa.x;
+  const dz = pb.z - pa.z;
+
+  // 1) 両方とも円形断面（coin または orb）の高速パス
+  if (A.type !== 'ingot' && B.type !== 'ingot') {
+    const distXZ = Math.hypot(dx, dz);
+    const minDistXZ = A.radius + B.radius;
+    if (distXZ >= minDistXZ) return null;
+    let nx = 0;
+    let nz = 1;
+    if (distXZ > 0.0001) {
+      nx = dx / distXZ;
+      nz = dz / distXZ;
+    }
+    contactTemp.overlapXZ = minDistXZ - distXZ;
+    contactTemp.nx = nx;
+    contactTemp.nz = nz;
+    contactTemp.distXZ = distXZ;
+    contactTemp.torqueA = 0;
+    contactTemp.torqueB = 0;
+    return contactTemp;
+  }
+
+  // 2) Bがインゴット、Aが円形の場合
+  if (B.type === 'ingot' && A.type !== 'ingot') {
+    const fp = getClosestPointOnFootprintXZ(B, pa.x, pa.z, fpTemp1);
+    const effR = A.radius;
+    if (fp.uXZ >= effR && !fp.inside) return null;
+    // AからBへ向かう単位法線
+    const nx = -fp.ux;
+    const nz = -fp.uz;
+    const overlapXZ = fp.inside ? effR + 0.08 : effR - fp.uXZ;
+    const armX = fp.qx - pb.x;
+    const armZ = fp.qz - pb.z;
+    contactTemp.overlapXZ = overlapXZ;
+    contactTemp.nx = nx;
+    contactTemp.nz = nz;
+    contactTemp.distXZ = Math.hypot(dx, dz);
+    contactTemp.torqueA = 0;
+    contactTemp.torqueB = armX * nz - armZ * nx;
+    return contactTemp;
+  }
+
+  if (A.type === 'ingot' && B.type !== 'ingot') {
+    const fp = getClosestPointOnFootprintXZ(A, pb.x, pb.z, fpTemp1);
+    const effR = B.radius;
+    if (fp.uXZ >= effR && !fp.inside) return null;
+    // AからBへ向かう単位法線
+    const nx = fp.ux;
+    const nz = fp.uz;
+    const overlapXZ = fp.inside ? effR + 0.08 : effR - fp.uXZ;
+    const armX = fp.qx - pa.x;
+    const armZ = fp.qz - pa.z;
+    contactTemp.overlapXZ = overlapXZ;
+    contactTemp.nx = nx;
+    contactTemp.nz = nz;
+    contactTemp.distXZ = Math.hypot(dx, dz);
+    contactTemp.torqueA = -(armX * nz - armZ * nx);
+    contactTemp.torqueB = 0;
+    return contactTemp;
+  }
+
+  // 3) 両方ともインゴット同士（OBB対OBBの角丸矩形衝突）
+  const fpAB = getClosestPointOnFootprintXZ(B, pa.x, pa.z, fpTemp1);
+  const fpBA = getClosestPointOnFootprintXZ(A, pb.x, pb.z, fpTemp2);
+  const approxR = 0.56;
+  const ov1 = fpAB.inside ? approxR + 0.1 : approxR - fpAB.uXZ;
+  const ov2 = fpBA.inside ? approxR + 0.1 : approxR - fpBA.uXZ;
+  const overlapXZ = Math.max(ov1, ov2);
+  if (overlapXZ <= 0) return null;
+  contactTemp.overlapXZ = overlapXZ;
+  contactTemp.nx = ov1 >= ov2 ? -fpAB.ux : fpBA.ux;
+  contactTemp.nz = ov1 >= ov2 ? -fpAB.uz : fpBA.uz;
+  contactTemp.distXZ = Math.hypot(dx, dz);
+  contactTemp.torqueA = 0;
+  contactTemp.torqueB = 0;
+  return contactTemp;
+}
+
+// 指定したワールド座標 (wx, wz) における下層メダル/インゴット群＋盤面の高さを正確に計算するヘルパー
 function sampleSupportHeightAt(wx, wz, deckY, lowers) {
   let bestH = deckY;
   let bestCoin = null;
   for (let k = 0; k < lowers.length; k++) {
     const B = lowers[k];
-    // 球体オーブの上にはメダルが乗らないようにサポート面から除外
+    // 球体オーブは専用の3D球面接触ソルバーで処理するため平面サポートから除外
     if (B.type === 'orb') continue;
     const pb = B.body.position;
     const bx = wx - pb.x;
     const bz = wz - pb.z;
-    const bDist = Math.hypot(bx, bz);
-    if (bDist <= B.radius) {
+
+    if (B.type !== 'ingot') {
+      // 円柱メダルの高速パス（二乗距離判定で不要な平方根・関数呼び出しをスキップ）
+      const r = B.radius;
+      const bDistSq = bx * bx + bz * bz;
+      if (bDistSq > r * r) continue;
+
       const bgx = B.gradX || 0;
       const bgz = B.gradZ || 0;
-      const bScale = Math.sqrt(1 + bgx * bgx + bgz * bgz);
-      // 下層メダルBの傾きを考慮した上面の正確な3D高さ
-      let topH = pb.y + B.halfH * bScale + bgx * bx + bgz * bz;
-      // 外周8%のエッジ部分には滑らかな面取り(ベベル)を持たせ、1mmかすめた時の不自然な跳ね上がりを防ぐ
-      if (bDist > B.radius * 0.92) {
-        const bevel = (B.radius - bDist) / (B.radius * 0.08);
-        const botH = Math.max(deckY, pb.y - B.halfH * bScale);
+      const halfHScaled = B.halfH * B.normScale;
+      let topH = pb.y + halfHScaled + bgx * bx + bgz * bz;
+      const innerR = r * 0.91;
+      if (bDistSq > innerR * innerR) {
+        const bDist = Math.sqrt(bDistSq);
+        const bevel = Math.max(0, (r - bDist) / (r * 0.09));
+        const botH = Math.max(deckY, pb.y - halfHScaled);
         topH = botH + (topH - botH) * bevel;
       }
       if (topH > bestH) {
         bestH = topH;
         bestCoin = B;
       }
+    } else {
+      const fp = getClosestPointOnFootprintXZ(B, wx, wz, fpTemp1);
+      if (fp.inside) {
+        const bgx = B.gradX || 0;
+        const bgz = B.gradZ || 0;
+        const halfHScaled = B.halfH * B.normScale;
+        let topH = pb.y + halfHScaled + bgx * bx + bgz * bz;
+        if (fp.bevel < 1.0) {
+          const botH = Math.max(deckY, pb.y - halfHScaled);
+          topH = botH + (topH - botH) * fp.bevel;
+        }
+        if (topH > bestH) {
+          bestH = topH;
+          bestCoin = B;
+        }
+      }
     }
   }
-  return { h: bestH, coin: bestCoin };
+  supportSampleTemp.h = bestH;
+  supportSampleTemp.coin = bestCoin;
+  return supportSampleTemp;
 }
 
 // 1) 上部ピンボード内の重厚な落下・釘衝突処理（引っかかりゼロ＆滑らかな落下）
@@ -2013,6 +2384,66 @@ function updatePinboardCoin(obj, subDt) {
         vel.x = (nx >= 0 ? 1 : -1) * (1.6 + Math.random() * 0.4);
       }
       obj.yaw += vel.x * subDt * 1.8;
+    }
+  }
+
+  // 上向きチャッカーリングの左右リム（枠）との物理当たり判定 ＆ 上から下への貫通判定
+  const chackerX = chackerGroup.position.x;
+  const cRadius = getChackerRadius();
+  const rimMinDist = r + CHACKER_TUBE_RADIUS;
+
+  for (let side = -1; side <= 1; side += 2) {
+    const rimX = chackerX + side * cRadius;
+    const dx = pos.x - rimX;
+    const dy = pos.y - CHACKER_Y;
+    if (Math.abs(dx) >= rimMinDist || Math.abs(dy) >= rimMinDist) continue;
+    const dist = Math.hypot(dx, dy);
+    if (dist < rimMinDist) {
+      let nx = dist > 0.0001 ? dx / dist : side;
+      let ny = dist > 0.0001 ? dy / dist : 0;
+
+      // リングの縁の真上に乗って止まらないよう、必ず内側または外側へ傾ける
+      if (ny > 0.78 && Math.abs(nx) < 0.38) {
+        const tiltDir = Math.abs(dx) > 0.005 ? Math.sign(dx) : side;
+        nx = tiltDir * 0.46;
+        ny = 0.88;
+      }
+
+      const pen = rimMinDist - dist;
+      pos.x += nx * pen;
+      pos.y += ny * pen;
+
+      // 移動中のリングの水平速度(chackerVx)を考慮した相対速度で反射
+      const relVx = vel.x - chackerVx;
+      const vn = relVx * nx + vel.y * ny;
+      if (vn < 0) {
+        const restitution = 0.26;
+        vel.x -= (1 + restitution) * vn * nx;
+        vel.y -= (1 + restitution) * vn * ny;
+      }
+      if (ny > 0.2 && Math.abs(vel.x - chackerVx) < 1.4) {
+        vel.x = chackerVx + (nx >= 0 ? 1 : -1) * 1.7;
+      }
+      obj.yaw += vel.x * subDt * 1.8;
+    }
+  }
+
+  // リングを「上から下へちゃんとくぐり抜けたか」の厳密判定：
+  // 1) リング上側(CHACKER_Y以上)でリング内径の穴エリアに入ったことを記録
+  const innerHoleHalfW = Math.max(0.25, cRadius - CHACKER_TUBE_RADIUS);
+  if (pos.y >= CHACKER_Y && pos.y <= CHACKER_Y + 0.65) {
+    if (Math.abs(pos.x - chackerX) <= innerHoleHalfW) {
+      obj.enteredChackerTop = true;
+    } else if (Math.abs(pos.x - chackerX) > cRadius) {
+      obj.enteredChackerTop = false;
+    }
+  } else if (!obj.chackerChecked && obj.enteredChackerTop && pos.y < CHACKER_Y - 0.05 && pos.y >= CHACKER_Y - 0.65) {
+    // 2) 上から穴に入ったコインが、そのまま穴の内側を通ってリング下側(CHACKER_Y - 0.05未満)へ抜けた瞬間にOKとする！
+    if (Math.abs(pos.x - chackerX) <= innerHoleHalfW + 0.04) {
+      obj.chackerChecked = true;
+      obj.chackerPassed = true;
+    } else if (Math.abs(pos.x - chackerX) > cRadius) {
+      obj.enteredChackerTop = false;
     }
   }
 
@@ -2078,6 +2509,7 @@ function clampHorizontalBoundaries(obj, pusherFrontZ, pusherVz) {
       }
       if (pusherVz > 0.01) {
         obj.pushed = true;
+        obj.directPusher = true;
       }
     }
   }
@@ -2097,11 +2529,11 @@ function clampHorizontalBoundaries(obj, pusherFrontZ, pusherVz) {
   }
 }
 
-// 3) 全体の重厚物理ソルバー（プッシャー搬送・摩擦減衰・連鎖押し出し・うろこ重なり・タワー追従）
+// 3) 全体の重厚物理ソルバー（プッシャー搬送・摩擦減衰・3D剛体/球面衝突・うろこ重なり・タワー追従）
 function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
   const n = activeObjects.length;
-  const pinboardObjects = [];
-  const deckObjects = [];
+  pinboardObjects.length = 0;
+  deckObjects.length = 0;
 
   // ステップA: ピンボード処理 ＆ ピンボード出口から上段プッシャーへの確実な送り出し
   for (let i = 0; i < n; i++) {
@@ -2130,11 +2562,16 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
     }
 
     obj.pushed = false;
+    obj.directPusher = false;
     obj.stepDx = 0;
     obj.stepDz = 0;
+    obj.orbSlopeGradX = 0;
+    obj.orbSlopeGradZ = 0;
+    obj.cosYaw = Math.cos(obj.yaw || 0);
+    obj.sinYaw = Math.sin(obj.yaw || 0);
     deckObjects.push(obj);
 
-    const hasCoinBeneath = obj.supportCoins && obj.supportCoins.length > 0;
+    const hasCoinBeneath = obj.supportCoins.length > 0;
 
     // 上段プッシャー天板に直接乗っている1層目オブジェクトのみプッシャーと一緒に移動させる
     // （2層目以降のコインはStep Cの静止摩擦追従で1層目から100%移動量を受け継ぐため二重移動させない）
@@ -2149,15 +2586,18 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
       pos.z += pusherVz * subDt;
     }
 
-    // 接地しているオブジェクトの摩擦減衰（コインは強い金属摩擦で静止、球体オーブは低い転がり抵抗で滑らかに転がる）
+    // 接地しているオブジェクトの摩擦減衰（急斜面スライド中は滑らかに滑り落ち、水平静止時はピタッと止まる）
     if (obj.grounded) {
       if (obj.type === 'orb') {
-        vel.x *= 0.985;
-        vel.z *= 0.985;
-        if (Math.abs(vel.x) < 0.015) vel.x = 0;
-        if (Math.abs(vel.z) < 0.015) vel.z = 0;
+        vel.x *= 0.982;
+        vel.z *= 0.982;
+        if (Math.abs(vel.x) < 0.012) vel.x = 0;
+        if (Math.abs(vel.z) < 0.012) vel.z = 0;
+      } else if (obj.slidingOnSlope) {
+        vel.x *= 0.88;
+        vel.z *= 0.88;
       } else {
-        const damp = hasCoinBeneath ? 0.20 : 0.45;
+        const damp = hasCoinBeneath ? 0.22 : 0.45;
         vel.x *= damp;
         vel.z *= damp;
         const stopThresh = hasCoinBeneath ? 0.12 : 0.08;
@@ -2197,9 +2637,26 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
     }
   }
 
-  // ステップB: 奥(-Z)から手前(+Z)へ順番に並べて、同一層の水平衝突解決＆プッシャー押し出し伝達
+  // ステップB: 奥(-Z)から手前(+Z)へ順番に並べて、同一層の水平衝突解決・3D球体オーブ衝突・プッシャー押し出し伝達
   deckObjects.sort((a, b) => a.body.position.z - b.body.position.z);
   const m = deckObjects.length;
+
+  // タワー土台リングの中心座標 (towerCenterX, towerCenterZ) と土台枚数を事前計算（タワー側面で押したコインが左右へ回り込む挙動用）
+  let towerCenterX = 0;
+  let towerCenterZ = 0;
+  let towerBaseTotal = 0;
+  for (let i = 0; i < m; i++) {
+    const o = deckObjects[i];
+    if (o.inTower && o.body.position.y <= BED_TOP_Y + COIN_HEIGHT * 1.8) {
+      towerCenterX += o.body.position.x;
+      towerCenterZ += o.body.position.z;
+      towerBaseTotal++;
+    }
+  }
+  if (towerBaseTotal > 0) {
+    towerCenterX /= towerBaseTotal;
+    towerCenterZ /= towerBaseTotal;
+  }
 
   for (let iter = 0; iter < 4; iter++) {
     for (let i = 0; i < m; i++) {
@@ -2211,38 +2668,173 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
         const B = deckObjects[j];
         const pb = B.body.position;
 
-        const minDistXZ = A.radius + B.radius;
+        const maxBoundR = (A.type === 'ingot' ? 0.82 : A.radius) + (B.type === 'ingot' ? 0.82 : B.radius);
         const dz = pb.z - pa.z;
-        if (dz >= minDistXZ) break; // Zソート済みなのでこれ以上先は離れている
+        if (dz >= maxBoundR) break; // Zソート済みなのでこれ以上先は離れている
 
         const dx = pb.x - pa.x;
-        if (Math.abs(dx) >= minDistXZ) continue;
+        if (Math.abs(dx) >= maxBoundR) continue;
 
-        const minDistY = A.halfH + B.halfH;
-        const dy = pb.y - pa.y;
-        const absDy = Math.abs(dy);
-        const involvesOrb = A.type === 'orb' || B.type === 'orb';
-
-        // 1) 完全に同じ層にあるメダル同士の水平衝突 (absDy < minDistY * 0.35)
-        //    または球体オーブの下半球側面とメダルの接触 (absDy < minDistY * 0.85)
-        // ※斜めに重なっている上下のコイン同士(absDy >= minDistY * 0.35)を水平に反発させると、
-        //   Step Cの摩擦追従とループして永久機関のように自走してしまうため絶対に水平反発させない！
-        if (absDy < minDistY * (involvesOrb ? 0.85 : 0.35)) {
-          const distXZ = Math.hypot(dx, dz);
-          const effMinDistXZ = involvesOrb
-            ? Math.max(minDistXZ * 0.58, Math.sqrt(Math.max(0.05, minDistXZ * minDistXZ - absDy * absDy * 0.82)))
-            : minDistXZ;
-          if (distXZ >= effMinDistXZ) continue;
-
-          const overlapXZ = effMinDistXZ - distXZ;
-          if (overlapXZ <= 0.0015) continue;
-
-          let nx = 0;
-          let nz = 1;
-          if (distXZ > 0.0001) {
-            nx = dx / distXZ;
-            nz = dz / distXZ;
+        // バベル式螺旋タワーを構成しているメダル同士(A.inTower && B.inTower)は、
+        // 円周方向に密に重なり合って噛み合っているため水平反発させず、押し出しフラグのみ伝播する
+        if (A.inTower && B.inTower) {
+          if (A.pushed && dz > 0) {
+            B.pushed = true;
           }
+          continue;
+        }
+
+        // --- 1) 球体オーブ (orb) が関与する3D球面接触・衝突解決 ---
+        if (A.type === 'orb' || B.type === 'orb') {
+          if (A.type === 'orb' && B.type === 'orb') {
+            // オーブ同士の3D球対球衝突
+            const dy = pb.y - pa.y;
+            const dist3D = Math.hypot(dx, dy, dz);
+            const minD = A.radius + B.radius;
+            if (dist3D < minD && dist3D > 0.0001) {
+              const pen = (minD - dist3D) * 0.85;
+              const nx = dx / dist3D;
+              const ny = dy / dist3D;
+              const nz = dz / dist3D;
+              if (A.pushed && dz > 0) B.pushed = true;
+              const wB = A.pushed ? 0.85 : 0.5;
+              const wA = 1 - wB;
+              pa.x -= nx * pen * wA;
+              pa.y = Math.max(BED_TOP_Y + A.radius, pa.y - ny * pen * wA * 0.3);
+              pa.z -= nz * pen * wA;
+              pb.x += nx * pen * wB;
+              pb.y = Math.max(BED_TOP_Y + B.radius, pb.y + ny * pen * wB * 0.3);
+              pb.z += nz * pen * wB;
+            }
+            continue;
+          }
+
+          // S: 球体オーブ, C: メダルまたはダイヤインゴット
+          const S = A.type === 'orb' ? A : B;
+          const C = A.type === 'orb' ? B : A;
+          const ps = S.body.position;
+          const pc = C.body.position;
+          const vs = S.body.velocity;
+          const vc = C.body.velocity;
+
+          // Cのフットプリント（円盤または回転矩形）上のpsに対する最近接点 (qx, qz) と水平距離 uXZ
+          const fp = getClosestPointOnFootprintXZ(C, ps.x, ps.z, fpTemp1);
+          const cgx = C.gradX || 0;
+          const cgz = C.gradZ || 0;
+          const ycAtQ = pc.y + cgx * (fp.qx - pc.x) + cgz * (fp.qz - pc.z);
+          const qy = Math.max(ycAtQ - C.halfH, Math.min(ycAtQ + C.halfH, ps.y));
+          const uY = ps.y - qy; // > 0 ならオーブ中心の方がCより上、< 0 ならCがオーブ中心より上
+          const dist3D = Math.hypot(fp.uXZ, uY);
+          const R = S.radius;
+
+          if (dist3D < R - 0.001) {
+            const pen = R - dist3D;
+            const invD = dist3D > 0.0001 ? 1 / dist3D : 0;
+            // CからオーブSへ向かう3D単位法線 (nx, ny, nz)
+            const nx = fp.ux * fp.uXZ * invD;
+            const ny = uY * invD;
+            const nz = fp.uz * fp.uXZ * invD;
+
+            if (ny < -0.10) {
+              // C（メダル/インゴット）が球体オーブの上半球〜赤道付近に乗っている場合：
+              // 球面の3D法線に沿って外側へ押し出し、球面接線方向に傾けて重力で滑らかに滑り落とす
+              let outX = -nx;
+              let outZ = -nz;
+              const outH = Math.hypot(outX, outZ);
+              if (outH < 0.05) {
+                const fallbackAngle = ((i * 7 + j * 13) % 16) * (Math.PI / 8);
+                outX = Math.cos(fallbackAngle);
+                outZ = Math.sin(fallbackAngle);
+              } else {
+                outX /= outH;
+                outZ /= outH;
+              }
+              const pushH = Math.max(0.025, pen * 0.85);
+              pc.x += outX * pushH;
+              pc.y = Math.max(pc.y, ps.y + Math.abs(ny) * R + C.halfH * 0.5);
+              pc.z += outZ * pushH;
+
+              if (iter === 0) {
+                vc.x += outX * 1.4;
+                vc.z += outZ * 1.4;
+                vs.x -= outX * 0.18;
+                vs.z -= outZ * 0.18;
+              }
+              // 球面の接線勾配を記録し、Step Cでメダル/インゴットを球面に沿って自然に傾ける
+              const clampNy = Math.max(0.38, -ny);
+              C.orbSlopeGradX = (nx / clampNy) * 0.65;
+              C.orbSlopeGradZ = (nz / clampNy) * 0.65;
+              C.slidingOnSlope = true;
+            } else if (ny <= 0.86) {
+              // オーブ側面〜下半球頬部分とメダル/インゴットの水平接触：
+              // その高さ uY における球面の正確な水平断面半径 reqUXZ = sqrt(R^2 - uY^2) で衝突解決する（見えない隙間ゼロ！）
+              const reqUXZ = Math.sqrt(Math.max(0.02, R * R - uY * uY));
+              const overlapXZ = reqUXZ - fp.uXZ;
+              if (overlapXZ > 0.0015) {
+                if (A.pushed && dz > 0) B.pushed = true;
+                const isPushedPair = A.pushed || B.pushed;
+                // AからBへ向かう水平単位ベクトル
+                const abX = A === C ? fp.ux : -fp.ux;
+                const abZ = A === C ? fp.uz : -fp.uz;
+
+                if (isPushedPair) {
+                  const corr = overlapXZ * 0.88;
+                  pa.x -= abX * corr * 0.22;
+                  pb.x += abX * corr * 0.78;
+                  pa.z -= abZ * corr * 0.12;
+                  pb.z += abZ * corr * 0.88;
+                  if (B === S) {
+                    vs.x += abX * 0.35;
+                    vs.z = Math.max(vs.z, 0.85);
+                  } else {
+                    vs.x -= abX * 0.25;
+                    vs.z = Math.max(vs.z, 0.65);
+                  }
+                } else {
+                  // 質量比（オーブ 3.0, インゴット 4.5, コイン 1.0）に応じた自然な押し分け
+                  const massS = 3.0;
+                  const massC = C.type === 'ingot' ? 4.5 : 1.0;
+                  const wS = massC / (massS + massC);
+                  const wC = massS / (massS + massC);
+                  const corr = overlapXZ * 0.65;
+                  ps.x += fp.ux * corr * wS;
+                  ps.z += fp.uz * corr * wS;
+                  pc.x -= fp.ux * corr * wC;
+                  pc.z -= fp.uz * corr * wC;
+                  if (iter === 0) {
+                    vs.x += fp.ux * corr * 2.2 * wS;
+                    vs.z += fp.uz * corr * 2.2 * wS;
+                  }
+                }
+              }
+            }
+          }
+          continue;
+        }
+
+        // --- 2) メダル (coin) および ダイヤインゴット (ingot) 同士の衝突判定 ---
+        // 中心Y座標の差ではなく、実際の底面高さ(botY)と上面高さ(topY)の重なりで「横並び衝突」か「上下重なり」かを厳密に判定する！
+        // （これにより、厚み0.36のインゴットと厚み0.09のメダルが同じ盤面上に並んでいる時に素通りせず確実に側面衝突する）
+        const botA = pa.y - A.halfH;
+        const topA = pa.y + A.halfH;
+        const botB = pb.y - B.halfH;
+        const topB = pb.y + B.halfH;
+        const minHalfH = Math.min(A.halfH, B.halfH);
+        const stackOverlapMargin = minHalfH * 1.30; // コイン同士なら 0.045 * 1.30 = 0.0585 (中心差 0.0315 相当)
+
+        const aOnTopOfB = botA >= topB - stackOverlapMargin;
+        const bOnTopOfA = botB >= topA - stackOverlapMargin;
+        const pushedTowerContact =
+          (A.pushed || B.pushed) &&
+          A.inTower !== B.inTower &&
+          Math.min(pa.y, pb.y) <= BED_TOP_Y + COIN_HEIGHT * 1.6;
+
+        // 上下に重なっているペア（aOnTopOfB または bOnTopOfA）はStep Cの傾斜＆摩擦追従で処理するため水平反発させない
+        if ((!aOnTopOfB && !bOnTopOfA) || pushedTowerContact) {
+          const contact = computeHorizontalContactXZ(A, B);
+          if (!contact || contact.overlapXZ <= 0.0015) continue;
+
+          const { overlapXZ, nx, nz, torqueA, torqueB } = contact;
 
           // 奥側(A)がプッシャーやスクレーパーから押されている場合、前側(B)へ押し出し状態を伝播
           if (A.pushed && dz > 0) {
@@ -2250,59 +2842,118 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
           }
 
           const isPushedPair = A.pushed || B.pushed;
+          const massA = A.type === 'ingot' ? 4.5 : 1.0;
+          const massB = B.type === 'ingot' ? 4.5 : 1.0;
 
           if (isPushedPair) {
-            // プッシャーから実際に押されている列：前方(+Z)主体で力強く押し出す
             const loadB = B.stackLoad || 0;
             const loadA = A.stackLoad || 0;
             const corr = overlapXZ * 0.90;
-            if (loadB >= 1.2 || loadA >= 1.2) {
-              pa.x -= nx * corr * 0.15;
-              pb.x += nx * corr * 0.25;
+
+            if (!A.inTower && B.inTower) {
+              // 通常のコイン(A)が20段(180枚)の重厚なコインタワー(B)を背後から押した時：
+              // タワーの大質量による強い摩擦抵抗でタワー(B)はわずかにしか前進せず、
+              // 押したコイン(A)がタワー円筒側面に沿って左右(±X)へググッと押し分けられて横にずれる！
+              const relTowerX = pa.x - towerCenterX;
+              const sideSign =
+                Math.abs(relTowerX) > 0.02
+                  ? Math.sign(relTowerX)
+                  : Math.abs(dx) > 0.005
+                    ? -Math.sign(dx)
+                    : (i + j) % 2 === 0
+                      ? 1
+                      : -1;
+              const wedgeMag = Math.max(Math.abs(nx), 0.68);
+              pa.x += sideSign * wedgeMag * corr * 1.15;
+              pa.z -= nz * corr * 0.84;
+              pb.x += nx * corr * 0.04;
+              pb.z += nz * corr * 0.16;
+              va.x = sideSign * Math.max(Math.abs(va.x), 1.45);
+            } else if (A.inTower && !B.inTower) {
+              // 重厚なタワー(A)が前方・側方の単体コイン(B)を押し退ける時：
+              pa.x -= nx * corr * 0.05;
+              pa.z -= nz * corr * 0.06;
+              pb.x += nx * corr * 0.95;
+              pb.z += nz * corr * 0.94;
+            } else if (loadB > loadA + 1.0) {
+              // 前方のコイン(B)の上に重いスタックが乗っている場合：
+              // 重いBは動きにくく、後ろから押した軽いコイン(A)が横(±X)へ逃げるようにずれる
+              const heavyRatio = Math.min(0.82, (loadB - loadA) / (loadB + 2.0));
+              const forwardShare = 0.85 * (1.0 - heavyRatio * 0.72);
+              const backShare = 1.0 - forwardShare;
+              const sideSign = Math.abs(nx) > 0.05 ? -Math.sign(nx) : (i + j) % 2 === 0 ? 1 : -1;
+              const wedgeX = Math.max(Math.abs(nx), 0.52) * sideSign;
+              pa.x += wedgeX * corr * (0.45 + heavyRatio * 0.65);
+              pb.x += nx * corr * (1.0 - heavyRatio) * 0.35;
+              pa.z -= nz * corr * backShare;
+              pb.z += nz * corr * forwardShare;
+            } else if (loadA > loadB + 1.0) {
+              // 奥側の重いスタック(A)が前方の軽いコイン(B)を押す場合：
+              pa.x -= nx * corr * 0.12;
+              pb.x += nx * corr * 0.88;
               pa.z -= nz * corr * 0.08;
               pb.z += nz * corr * 0.92;
             } else {
-              pa.x -= nx * corr * 0.30;
-              pb.x += nx * corr * 0.70;
-              pa.z -= nz * corr * 0.12;
-              pb.z += nz * corr * 0.88;
+              // インゴットの重みも考慮した通常の前進配分
+              const forwardShare = massA >= massB ? 0.88 : 0.72;
+              const backShare = 1.0 - forwardShare;
+              pa.x -= nx * corr * (backShare * 2.2);
+              pb.x += nx * corr * (1.0 - backShare * 2.2);
+              pa.z -= nz * corr * backShare;
+              pb.z += nz * corr * forwardShare;
             }
 
-            // オーブが後ろから押された時は球体として前へコロコロ転がる速度を与える
-            if (B.type === 'orb') {
-              B.body.velocity.x += nx * 0.35;
-              B.body.velocity.z = Math.max(B.body.velocity.z, 0.85);
-            } else if (A.type === 'orb') {
-              A.body.velocity.x -= nx * 0.25;
-              A.body.velocity.z = Math.max(A.body.velocity.z, 0.65);
+            // インゴットの端が押された時はトルクに応じて自然なヨー回転 (yaw) を発生させる
+            if (A.type === 'ingot' && Math.abs(torqueA) > 0.001) {
+              A.yaw += torqueA * corr * 0.35;
+              A.cosYaw = Math.cos(A.yaw);
+              A.sinYaw = Math.sin(A.yaw);
+            }
+            if (B.type === 'ingot' && Math.abs(torqueB) > 0.001) {
+              B.yaw += torqueB * corr * 0.35;
+              B.cosYaw = Math.cos(B.yaw);
+              B.sinYaw = Math.sin(B.yaw);
             }
 
-            // プッシャーに強く圧縮された単層コイン同士のみ、後ろのコイン(A)が前のコイン(B)の背に乗り上げる
+            // プッシャーに強く圧縮された単層コイン同士のみ、後ろのコイン(A)の先端が前のコイン(B)の背へ滑らかにせり上がる（うろこ重なり遷移）
             if (
               A.pushed &&
+              !A.inTower &&
+              !B.inTower &&
               iter === 3 &&
-              overlapXZ > minDistXZ * 0.22 &&
+              overlapXZ > (A.radius + B.radius) * 0.20 &&
               loadA < 0.8 &&
               loadB < 0.8 &&
               A.type === 'coin' &&
               B.type === 'coin'
             ) {
-              pa.y = Math.max(pa.y, pb.y + minDistY * 0.48);
+              const targetClimbY = pb.y + (A.halfH + B.halfH) * 0.52;
+              pa.y = Math.min(targetClimbY, pa.y + COIN_HEIGHT * 0.32);
+              A.gradZ = Math.min(A.gradZ || 0, -0.14);
               if (va.y < 0) va.y = 0;
             }
-          } else if (overlapXZ > 0.003) {
-            // 押されていない静止状態のオブジェクト同士：対称補正（オーブの場合は軽く転がり反発）
-            const corr = (overlapXZ - 0.002) * 0.50;
-            pa.x -= nx * corr * 0.50;
-            pb.x += nx * corr * 0.50;
-            pa.z -= nz * corr * 0.50;
-            pb.z += nz * corr * 0.50;
-            if (B.type === 'orb') {
-              B.body.velocity.x += nx * corr * 4.0;
-              B.body.velocity.z += nz * corr * 4.0;
-            } else if (A.type === 'orb') {
-              A.body.velocity.x -= nx * corr * 4.0;
-              A.body.velocity.z -= nz * corr * 4.0;
+          } else if (overlapXZ > 0.0025) {
+            // 押されていないオブジェクト同士：質量＋積層荷重比に応じた滑らかな分離
+            const effMassA = A.inTower ? 25.0 : massA * (1 + (A.stackLoad || 0) * 0.8);
+            const effMassB = B.inTower ? 25.0 : massB * (1 + (B.stackLoad || 0) * 0.8);
+            const invMassSum = 1 / (effMassA + effMassB);
+            const wA = effMassB * invMassSum;
+            const wB = effMassA * invMassSum;
+            const corr = (overlapXZ - 0.0015) * 0.55;
+            pa.x -= nx * corr * wA;
+            pb.x += nx * corr * wB;
+            pa.z -= nz * corr * wA;
+            pb.z += nz * corr * wB;
+
+            if (A.type === 'ingot' && Math.abs(torqueA) > 0.001) {
+              A.yaw += torqueA * corr * 0.20;
+              A.cosYaw = Math.cos(A.yaw);
+              A.sinYaw = Math.sin(A.yaw);
+            }
+            if (B.type === 'ingot' && Math.abs(torqueB) > 0.001) {
+              B.yaw += torqueB * corr * 0.20;
+              B.cosYaw = Math.cos(B.yaw);
+              B.sinYaw = Math.sin(B.yaw);
             }
           }
         }
@@ -2323,10 +2974,53 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
     obj.stepDz = Math.abs(dz) > 0.0002 ? dz : 0;
   }
 
-  // ステップB.5: 高層タワー土台リングの一体摩擦結合
-  // ※中空リング構造のタワーが後ろから押された際も円環が潰れず一体として前進するよう、
-  //   実際にプッシャーから押されている(pushed)高層スタック(stackLoad >= 2.5)の土台リング全体を結合する
-  for (let pass = 0; pass < 4; pass++) {
+  // ステップB.5: バベル式螺旋タワー土台リングおよび高層スタックの一体摩擦結合
+  // 1) 螺旋タワーの土台1周分(y <= BED_TOP_Y + COIN_HEIGHT * 1.8)のメダルの一部が押された時、
+  //    タワー全体の重厚な慣性・底面摩擦を考慮して土台リング全体を重々しく前進させる
+  let towerPushedCount = 0;
+  let towerDirectPusherCount = 0;
+  let towerSumDx = 0;
+  let towerSumDz = 0;
+  let towerMaxDz = 0;
+  for (let i = 0; i < m; i++) {
+    const o = deckObjects[i];
+    if (o.inTower && o.pushed && o.stepDz > 0.0002 && o.body.position.y <= BED_TOP_Y + COIN_HEIGHT * 2.2) {
+      towerPushedCount++;
+      if (o.directPusher) towerDirectPusherCount++;
+      towerSumDx += o.stepDx;
+      towerSumDz += o.stepDz;
+      if (o.stepDz > towerMaxDz) towerMaxDz = o.stepDz;
+    }
+  }
+  if (towerPushedCount > 0) {
+    // 土台全周(9枚)の摩擦抵抗で割り、少数のコインに押された時はほとんど動かず周囲のコインが横へ逸れ、
+    // 多数のコインが一斉に背面から押し込んだ時だけズシッと重厚に前進する
+    const effectiveBase = Math.max(7, towerBaseTotal);
+    const heavyScale =
+      towerDirectPusherCount > 0
+        ? 0.90
+        : Math.min(0.68, 0.25 + towerPushedCount * 0.09);
+    const baseDx = (towerSumDx / effectiveBase) * heavyScale * 0.55;
+    const baseDz =
+      towerDirectPusherCount > 0
+        ? towerMaxDz * 0.95
+        : (towerSumDz / effectiveBase) * heavyScale;
+    for (let i = 0; i < m; i++) {
+      const o = deckObjects[i];
+      if (o.inTower && o.body.position.y <= BED_TOP_Y + COIN_HEIGHT * 1.65) {
+        o.pushed = true;
+        const ddx = baseDx - o.stepDx;
+        const ddz = baseDz - o.stepDz;
+        o.body.position.x += ddx;
+        o.body.position.z += ddz;
+        o.stepDx += ddx;
+        o.stepDz += ddz;
+      }
+    }
+  }
+
+  // 2) 一般の高層スタック(stackLoad >= 2.5)の土台同士の摩擦結合
+  for (let pass = 0; pass < 3; pass++) {
     for (let i = 0; i < m; i++) {
       const A = deckObjects[i];
       if ((A.stackLoad || 0) < 2.5) continue;
@@ -2341,13 +3035,13 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
         if (Math.abs(pa.y - pb.y) > COIN_HEIGHT * 0.45) continue;
         const dx = pb.x - pa.x;
         const dz = pb.z - pa.z;
-        const maxTouch = 2.35; // スリム中空リング(直径2.21)の対向コイン同士まで一体結合
+        const maxTouch = (A.radius + B.radius) * 1.08;
         if (Math.abs(dx) >= maxTouch || Math.abs(dz) >= maxTouch) continue;
         if (Math.hypot(dx, dz) < maxTouch) {
           A.pushed = true;
           B.pushed = true;
           const avgDx = (A.stepDx + B.stepDx) * 0.5;
-          const targetDz = Math.max(A.stepDz, B.stepDz) * 0.35 + (A.stepDz + B.stepDz) * 0.5 * 0.65;
+          const targetDz = (A.stepDz + B.stepDz) * 0.5;
           const rate = 0.70;
           const ax = (avgDx - A.stepDx) * rate;
           const az = (targetDz - A.stepDz) * rate;
@@ -2366,13 +3060,17 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
     }
   }
 
-  // ステップC: 3D多点接触面・傾きソルバー（斜めに傾いたメダルの重なり・エッジ垂れ下がり・100%静止摩擦追従を厳密計算）
-  deckObjects.sort((a, b) => a.body.position.y - b.body.position.y);
+  // ステップC: 3D多点接触面・剛体傾きソルバー（底面高さ順で下層から上層へ厳密に計算）
+  deckObjects.sort((a, b) => (a.body.position.y - a.halfH) - (b.body.position.y - b.halfH));
 
   for (let i = 0; i < m; i++) {
     const obj = deckObjects[i];
     obj.stackLoad = 0;
-    obj.supportCoins = [];
+    obj.supportCoins.length = 0;
+    obj.slidingOnSlope = false;
+    const gx = obj.gradX || 0;
+    const gz = obj.gradZ || 0;
+    obj.normScale = Math.sqrt(1 + gx * gx + gz * gz);
   }
 
   for (let i = 0; i < m; i++) {
@@ -2400,47 +3098,31 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
       deckY = BED_TOP_Y;
     }
 
-    // 自分より下にあり水平方向に重なっているオブジェクト群を収集
-    const lowers = [];
-    for (let j = 0; j < m; j++) {
-      if (j === i) continue;
+    // 自分より下にあり水平方向に重なっている下層オブジェクト群を収集
+    lowersBuffer.length = 0;
+    const lowers = lowersBuffer;
+    const botA = pa.y - h;
+    const boundRA = A.type === 'ingot' ? 0.82 : r;
+
+    for (let j = 0; j < i; j++) {
       const B = deckObjects[j];
+      if (B.type === 'orb') continue; // オーブの上面への乗り上げはStep Bの3D球面滑り処理で解決済み
       const pb = B.body.position;
+      const boundRB = B.type === 'ingot' ? 0.82 : B.radius;
       const dx = pa.x - pb.x;
       const dz = pa.z - pb.z;
-      const sumR = r + B.radius;
+      const sumR = boundRA + boundRB;
       if (Math.abs(dx) >= sumR || Math.abs(dz) >= sumR) continue;
       const distXZ = Math.hypot(dx, dz);
       if (distXZ >= sumR) continue;
 
-      // 球体オーブの上半球にメダル等が重なった場合、オーブの上に乗ったままにならないよう球面に沿って外側へ滑り落とす
-      if (B.type === 'orb') {
-        if (pa.y >= pb.y - B.radius * 0.25 && pa.y <= pb.y + B.radius + h + 0.35) {
-          let ux = 0;
-          let uz = 1;
-          if (distXZ > 0.001) {
-            ux = dx / distXZ;
-            uz = dz / distXZ;
-          } else {
-            const angle = ((i + 1) * 2.39996) % (Math.PI * 2);
-            ux = Math.cos(angle);
-            uz = Math.sin(angle);
-          }
-          const pushOut = Math.max(0.09, (sumR - distXZ) * 0.65);
-          pa.x += ux * pushOut;
-          pa.z += uz * pushOut;
-          va.x += ux * 2.2;
-          va.z += uz * 2.2;
-          // 球体オーブ側もメダルが滑り落ちた反動でわずかに転がる
-          B.body.velocity.x -= ux * 0.35;
-          B.body.velocity.z -= uz * 0.35;
-        }
-        continue;
-      }
+      const topB = pb.y + B.halfH;
+      const minHalfH = Math.min(h, B.halfH);
+      // Aの底面(botA)がBの上面付近より下にある場合（＝横並びで側面同士が接している場合）は下層サポートに含めない！
+      if (botA < topB - minHalfH * 1.45 && pa.y <= pb.y + minHalfH * 0.35) continue;
+      // 同一層付近で外周がわずかに触れているだけのものは除外
+      if (pa.y - pb.y < (h + B.halfH) * 0.25 && distXZ > (r + B.radius) * 0.90) continue;
 
-      if (j > i || pb.y > pa.y + 0.03) continue;
-      // 同一平面上で外周がわずかに触れているだけのものは下層サポートから除外
-      if (pa.y - pb.y < (h + B.halfH) * 0.24 && distXZ > sumR * 0.90) continue;
       lowers.push(B);
     }
 
@@ -2448,29 +3130,127 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
     let targetGradX = 0;
     let targetGradZ = 0;
     let supportCoin = null;
+    let centerSupported = true;
+    let stepHeightDiff = 0;
 
-    if (deckY > -100) {
-      if (lowers.length === 0) {
+    // バベル式螺旋タワー内のメダルが獲得エッジ先端に到達した場合、または盤面外に出た場合はタワー結合を解除して崩落させる
+    if (A.inTower && (!overLower || pa.z > FRONT_EDGE_Z - r * 0.38)) {
+      A.inTower = false;
+    }
+
+    if (deckY > -100 && A.inTower) {
+      // 中空バベル式螺旋タワーの専用サポート計算（初期設計高さオフセットを厳密保持し、重力積分による自動沈み込み・短縮を100%防止）
+      if (A.towerBaseLayer) {
+        supportY = deckY + (A.towerInitY - BED_TOP_Y);
+        targetGradX = A.towerGradX || 0;
+        targetGradZ = A.towerGradZ || 0;
+      } else {
+        let sumTargetY = 0;
+        for (let k = 0; k < lowers.length; k++) {
+          const B = lowers[k];
+          if (!B.inTower) continue;
+          const dyRest = A.towerInitY - B.towerInitY;
+          if (dyRest >= COIN_HEIGHT * 0.55 && dyRest <= COIN_HEIGHT * 1.45) {
+            A.supportCoins.push(B);
+            sumTargetY += B.body.position.y + dyRest;
+          }
+        }
+        if (A.supportCoins.length > 0) {
+          supportY = sumTargetY / A.supportCoins.length;
+          targetGradX = A.towerGradX || 0;
+          targetGradZ = A.towerGradZ || 0;
+        } else {
+          // 下の段がエッジから落ちて支えを失った場合はタワー結合を解除して雪崩のように崩落させる！
+          A.inTower = false;
+        }
+      }
+    }
+
+    if (deckY > -100 && !A.inTower) {
+      if (A.type === 'orb') {
+        // --- 球体オーブ専用の3D球面底部サポート＆転がり傾斜計算 ---
+        let maxSphereCenterY = deckY + r;
+        orbContactsLen = 0;
+        for (let k = 0; k < lowers.length; k++) {
+          const B = lowers[k];
+          const fp = getClosestPointOnFootprintXZ(B, pa.x, pa.z, fpTemp1);
+          // オーブ底部キャップと接触し得る範囲 (uXZ < r * 0.88)
+          if (fp.uXZ < r * 0.88) {
+            const pb = B.body.position;
+            const bgx = B.gradX || 0;
+            const bgz = B.gradZ || 0;
+            const halfHScaled = B.halfH * B.normScale;
+            let qy = pb.y + halfHScaled + bgx * (fp.qx - pb.x) + bgz * (fp.qz - pb.z);
+            if (fp.bevel < 1.0) {
+              const botH = Math.max(deckY, pb.y - halfHScaled);
+              qy = botH + (qy - botH) * fp.bevel;
+            }
+            const vertOffset = Math.sqrt(Math.max(0, r * r - fp.uXZ * fp.uXZ));
+            const reqCenterY = qy + vertOffset;
+            pushOrbContact(B, reqCenterY, fp.qx - pa.x, fp.qz - pa.z, vertOffset, bgx, bgz);
+            if (reqCenterY > maxSphereCenterY) {
+              maxSphereCenterY = reqCenterY;
+            }
+          }
+        }
+        supportY = maxSphereCenterY;
+
+        // 実際に球体底部と接している下層オブジェクト群と、接触点オフセットによる重力転がり勾配を合成
+        let sumSlopeX = 0;
+        let sumSlopeZ = 0;
+        let contactCount = 0;
+        for (let k = 0; k < orbContactsLen; k++) {
+          const c = orbContactsPool[k];
+          if (supportY - c.reqCenterY <= 0.025) {
+            if (!A.supportCoins.includes(c.B)) {
+              A.supportCoins.push(c.B);
+            }
+            const invVert = 1 / Math.max(0.20, c.vertOffset);
+            sumSlopeX += (c.ox * invVert) + c.bgx * 0.5;
+            sumSlopeZ += (c.oz * invVert) + c.bgz * 0.5;
+            contactCount++;
+          }
+        }
+        if (contactCount > 0) {
+          targetGradX = sumSlopeX / contactCount;
+          targetGradZ = sumSlopeZ / contactCount;
+        }
+      } else if (lowers.length === 0) {
         supportY = deckY + h;
       } else {
-        // コインAの円盤面上のサンプル点（中心＋外周8点＋内周8点＋各下層メダルのエッジ接触点）を構築
-        const pts = [];
+        // --- メダル (coin) および ダイヤインゴット (ingot) の3D多点接触面・剛体傾き計算 ---
+        samplePtsLen = 0;
         const cSample = sampleSupportHeightAt(pa.x, pa.z, deckY, lowers);
-        pts.push({ ox: 0, oz: 0, h: cSample.h, coin: cSample.coin });
+        pushSamplePt(0, 0, cSample.h, cSample.coin);
 
-        for (let k = 0; k < 8; k++) {
-          const d = DISK_SAMPLE_DIRS[k];
-          const ox1 = d.ux * (r * 0.92);
-          const oz1 = d.uz * (r * 0.92);
-          const s1 = sampleSupportHeightAt(pa.x + ox1, pa.z + oz1, deckY, lowers);
-          pts.push({ ox: ox1, oz: oz1, h: s1.h, coin: s1.coin });
+        if (A.type === 'ingot') {
+          // ダイヤインゴットの回転矩形フットプリント (1.40 x 0.88) 上の12点をサンプリング
+          const cosY = A.cosYaw;
+          const sinY = A.sinYaw;
+          for (let k = 0; k < INGOT_SAMPLE_LOCAL.length; k++) {
+            const lp = INGOT_SAMPLE_LOCAL[k];
+            const ox = lp.lx * cosY - lp.lz * sinY;
+            const oz = lp.lx * sinY + lp.lz * cosY;
+            const s = sampleSupportHeightAt(pa.x + ox, pa.z + oz, deckY, lowers);
+            pushSamplePt(ox, oz, s.h, s.coin);
+          }
+        } else {
+          // コイン円盤面上の外周8点＋内周8点をサンプリング
+          for (let k = 0; k < 8; k++) {
+            const d = DISK_SAMPLE_DIRS[k];
+            const ox1 = d.ux * (r * 0.92);
+            const oz1 = d.uz * (r * 0.92);
+            const s1 = sampleSupportHeightAt(pa.x + ox1, pa.z + oz1, deckY, lowers);
+            pushSamplePt(ox1, oz1, s1.h, s1.coin);
 
-          const ox2 = d.ux * (r * 0.48);
-          const oz2 = d.uz * (r * 0.48);
-          const s2 = sampleSupportHeightAt(pa.x + ox2, pa.z + oz2, deckY, lowers);
-          pts.push({ ox: ox2, oz: oz2, h: s2.h, coin: s2.coin });
+            const ox2 = d.ux * (r * 0.48);
+            const oz2 = d.uz * (r * 0.48);
+            const s2 = sampleSupportHeightAt(pa.x + ox2, pa.z + oz2, deckY, lowers);
+            pushSamplePt(ox2, oz2, s2.h, s2.coin);
+          }
         }
 
+        // 各下層オブジェクトBのエッジ支点・接触点を追加サンプリング
         for (let k = 0; k < lowers.length; k++) {
           const B = lowers[k];
           const pb = B.body.position;
@@ -2480,94 +3260,131 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
           if (dist > 0.001) {
             const ux = vx / dist;
             const uz = vz / dist;
-            // 下層メダルBのエッジがコインAの底面を支える正確な位置
-            const sRim = Math.max(0, Math.min(r * 0.94, dist - B.radius * 0.94));
+            const maxSpanA = A.type === 'ingot' ? 0.64 : r * 0.94;
+            const spanB = B.type === 'ingot' ? 0.56 : B.radius * 0.94;
+
+            const sRim = Math.max(0, Math.min(maxSpanA, dist - spanB));
             const oxR = ux * sRim;
             const ozR = uz * sRim;
             const srSample = sampleSupportHeightAt(pa.x + oxR, pa.z + ozR, deckY, lowers);
-            pts.push({ ox: oxR, oz: ozR, h: srSample.h, coin: srSample.coin });
+            pushSamplePt(oxR, ozR, srSample.h, srSample.coin);
 
-            // コインAの上り側エッジが下層メダルBの上面に乗る位置
-            const sEdge = Math.min(r * 0.94, dist);
+            const sEdge = Math.min(maxSpanA, dist);
             const oxE = ux * sEdge;
             const ozE = uz * sEdge;
             const seSample = sampleSupportHeightAt(pa.x + oxE, pa.z + ozE, deckY, lowers);
-            pts.push({ ox: oxE, oz: ozE, h: seSample.h, coin: seSample.coin });
+            pushSamplePt(oxE, ozE, seSample.h, seSample.coin);
           }
         }
 
-        // 最高サポート点と最低サポート点を検索
-        let maxPt = pts[0];
-        for (let k = 1; k < pts.length; k++) {
-          const p = pts[k];
+        // 最高サポート点と最低サポート点を検索（不自然な空中浮遊を生んでいた stepFloorH クランプを廃止し、実寸高さを使用）
+        const pt0 = samplePtsPool[0];
+        let maxPt = pt0;
+        let minH = pt0.h;
+        for (let k = 1; k < samplePtsLen; k++) {
+          const p = samplePtsPool[k];
           if (p.h > maxPt.h) maxPt = p;
+          if (p.h < minH) minH = p.h;
         }
+        stepHeightDiff = maxPt.h - minH;
+        supportCoin = pt0.coin || maxPt.coin;
 
-        // 高層タワーの上層メダルで外周サンプル点が空中にある場合、盤面(deckY=0)までの全高差で過剰に傾かないよう1段分の段差にクランプ
-        const stepFloorH = Math.max(deckY, maxPt.h - COIN_HEIGHT);
-        let minH = Math.max(stepFloorH, pts[0].h);
-        for (let k = 0; k < pts.length; k++) {
-          if (pts[k].h < stepFloorH) {
-            pts[k].h = stepFloorH;
-          }
-          if (pts[k].h < minH) minH = pts[k].h;
-        }
+        // 2D凸包の分離超平面定理 (GJK最短点判定) により、重心(0, 0)が最高接触点集合 T の凸包内部で支えられているか、
+        // それとも外側に外れていてヒンジ軸周りに傾くかを厳密に判定する！
+        centerSupported = pt0.h >= maxPt.h - 0.005;
+        let hingeUx = 0;
+        let hingeUz = 0;
 
-        supportCoin = pts[0].coin || maxPt.coin;
-
-        // 重心(pts[0])自体が最高面でしっかり支えられているか、
-        // または中心を挟んで対向する2点以上でブリッジ支持（バベル式の交互レンガ積み）されている場合は水平安定 (targetGrad = 0)
-        let centerSupported = pts[0].h >= maxPt.h - 0.004;
-        if (!centerSupported) {
-          for (let aIdx = 1; aIdx < pts.length && !centerSupported; aIdx++) {
-            const paPt = pts[aIdx];
-            if (paPt.h < maxPt.h - 0.006) continue;
-            for (let bIdx = aIdx + 1; bIdx < pts.length; bIdx++) {
-              const pbPt = pts[bIdx];
-              if (pbPt.h < maxPt.h - 0.006) continue;
-              if (paPt.ox * pbPt.ox + paPt.oz * pbPt.oz < -0.005) {
-                centerSupported = true;
-                break;
-              }
+        if (!centerSupported && stepHeightDiff > 0.002) {
+          highPtsBuffer.length = 0;
+          const highPts = highPtsBuffer;
+          for (let k = 1; k < samplePtsLen; k++) {
+            const p = samplePtsPool[k];
+            if (p.h >= maxPt.h - 0.010) {
+              highPts.push(p);
             }
           }
-        }
 
-        // 高低差がある場合、重力下で重心高さを最小化しつつどの下層メダルにもめり込まない3D接触平面の勾配 (targetGradX, targetGradZ) を厳密算出
-        if (!centerSupported && maxPt.h - minH > 0.002) {
-          // 中心から見て最も急勾配となる実質的な支点（下層メダルのエッジ接触点）の方向を主軸 (ux, uz) に選ぶ
-          let pivotPt = maxPt;
-          let maxSteepness = -1;
-          for (let k = 1; k < pts.length; k++) {
-            const p = pts[k];
-            if (p.h > minH + 0.002) {
-              const dist = Math.hypot(p.ox, p.oz);
-              if (dist > 0.015) {
-                const steep = (p.h - minH) / dist;
-                if (steep > maxSteepness) {
-                  maxSteepness = steep;
-                  pivotPt = p;
+          // 最高接触点集合 highPts の頂点および全線分上の原点(0,0)からの最近接点 (bestQx, bestQz) を求める
+          let bestQx = maxPt.ox;
+          let bestQz = maxPt.oz;
+          let bestD2 = bestQx * bestQx + bestQz * bestQz;
+
+          for (let aIdx = 0; aIdx < highPts.length; aIdx++) {
+            const paPt = highPts[aIdx];
+            const d2A = paPt.ox * paPt.ox + paPt.oz * paPt.oz;
+            if (d2A < bestD2) {
+              bestD2 = d2A;
+              bestQx = paPt.ox;
+              bestQz = paPt.oz;
+            }
+            for (let bIdx = aIdx + 1; bIdx < highPts.length; bIdx++) {
+              const pbPt = highPts[bIdx];
+              const abx = pbPt.ox - paPt.ox;
+              const abz = pbPt.oz - paPt.oz;
+              const abLen2 = abx * abx + abz * abz;
+              if (abLen2 > 0.0001) {
+                const t = Math.max(0, Math.min(1, -(paPt.ox * abx + paPt.oz * abz) / abLen2));
+                const qx = paPt.ox + t * abx;
+                const qz = paPt.oz + t * abz;
+                const d2 = qx * qx + qz * qz;
+                if (d2 < bestD2) {
+                  bestD2 = d2;
+                  bestQx = qx;
+                  bestQz = qz;
                 }
               }
             }
           }
 
-          const r1 = Math.hypot(pivotPt.ox, pivotPt.oz);
-          if (r1 > 0.015) {
-            const ux = pivotPt.ox / r1;
-            const uz = pivotPt.oz / r1;
+          if (bestD2 < 0.0004) {
+            // 原点(0,0)が支持線分上に乗っている場合はブリッジ支持成立
+            centerSupported = true;
+          } else {
+            const qLen = Math.sqrt(bestD2);
+            const candUx = bestQx / qLen;
+            const candUz = bestQz / qLen;
+            // 全ての高所接触点がヒンジ法線 (candUx, candUz) の正の側にあるか確認
+            let minProj = Infinity;
+            for (let aIdx = 0; aIdx < highPts.length; aIdx++) {
+              const proj = highPts[aIdx].ox * candUx + highPts[aIdx].oz * candUz;
+              if (proj < minProj) minProj = proj;
+            }
+            if (minProj <= 0.005) {
+              // 原点(0,0)が高所接触点の3点三角形の内部に囲まれているため水平安定
+              centerSupported = true;
+            } else {
+              hingeUx = candUx;
+              hingeUz = candUz;
+            }
+          }
+        }
 
+        // 重心が支持ポリゴン外にある場合、3D接触平面の勾配 (targetGradX, targetGradZ) を厳密算出
+        if (!centerSupported && stepHeightDiff > 0.002) {
+          let ux = hingeUx;
+          let uz = hingeUz;
+          if (ux === 0 && uz === 0) {
+            const r1 = Math.hypot(maxPt.ox, maxPt.oz);
+            if (r1 > 0.015) {
+              ux = maxPt.ox / r1;
+              uz = maxPt.oz / r1;
+            }
+          }
+
+          if (ux !== 0 || uz !== 0) {
+            const maxAllowedGrad = A.type === 'ingot' ? 0.58 : 0.65;
             // 主傾斜方向 (ux, uz) における凸エンベロープ最小化 (minimax定理):
             // sU = max_{u_i > 0} min_{u_j <= 0} (h_i - h_j) / (u_i - u_j)
             let bestSU = 0;
-            for (let iIdx = 0; iIdx < pts.length; iIdx++) {
-              const pi = pts[iIdx];
+            for (let iIdx = 0; iIdx < samplePtsLen; iIdx++) {
+              const pi = samplePtsPool[iIdx];
               const ui = pi.ox * ux + pi.oz * uz;
-              if (ui <= 0.015) continue;
+              if (ui <= 0.012) continue;
 
               let minSj = Infinity;
-              for (let jIdx = 0; jIdx < pts.length; jIdx++) {
-                const pj = pts[jIdx];
+              for (let jIdx = 0; jIdx < samplePtsLen; jIdx++) {
+                const pj = samplePtsPool[jIdx];
                 const uj = pj.ox * ux + pj.oz * uz;
                 if (uj <= 0.005 && ui - uj > 0.03) {
                   const s = (pi.h - pj.h) / (ui - uj);
@@ -2578,24 +3395,25 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
                 bestSU = minSj;
               }
             }
-            const sU = Math.max(0, Math.min(0.55, bestSU));
+            const sU = Math.max(0, Math.min(maxAllowedGrad, bestSU));
 
-            // 直交方向 (vx, vz) の3点支持スロープ計算（斜め横に別のメダルがある場合もピタッと3点接地させる）
+            // 直交方向 (vx, vz) の3点支持スロープ計算（斜め横に別のメダルやインゴットがある場合もピタッと3点接地させる）
             const vx = -uz;
             const vz = ux;
             let bestSV = 0;
 
-            for (const dirSign of [1, -1]) {
+            for (let dIdx = 0; dIdx < 2; dIdx++) {
+              const dirSign = dIdx === 0 ? 1 : -1;
               let dirBest = 0;
-              for (let iIdx = 0; iIdx < pts.length; iIdx++) {
-                const pi = pts[iIdx];
+              for (let iIdx = 0; iIdx < samplePtsLen; iIdx++) {
+                const pi = samplePtsPool[iIdx];
                 const vi = (pi.ox * vx + pi.oz * vz) * dirSign;
                 if (vi <= 0.015) continue;
                 const hi = pi.h - sU * (pi.ox * ux + pi.oz * uz);
 
                 let minSj = Infinity;
-                for (let jIdx = 0; jIdx < pts.length; jIdx++) {
-                  const pj = pts[jIdx];
+                for (let jIdx = 0; jIdx < samplePtsLen; jIdx++) {
+                  const pj = samplePtsPool[jIdx];
                   const vj = (pj.ox * vx + pj.oz * vz) * dirSign;
                   if (vj <= 0.005 && vi - vj > 0.03) {
                     const hj = pj.h - sU * (pj.ox * ux + pj.oz * uz);
@@ -2608,7 +3426,7 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
                 }
               }
               if (dirBest > Math.abs(bestSV)) {
-                bestSV = dirSign * Math.min(0.45, dirBest);
+                bestSV = dirSign * Math.min(0.48, dirBest);
               }
             }
 
@@ -2616,28 +3434,34 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
             targetGradZ = sU * uz + bestSV * vz;
 
             const totalGrad = Math.hypot(targetGradX, targetGradZ);
-            if (totalGrad > 0.55) {
-              const scale = 0.55 / totalGrad;
+            if (totalGrad > maxAllowedGrad) {
+              const scale = maxAllowedGrad / totalGrad;
               targetGradX *= scale;
               targetGradZ *= scale;
             }
           }
         }
 
+        // オーブの上半球に接触している場合は球面接線勾配をブレンド
+        if (A.orbSlopeGradX !== 0 || A.orbSlopeGradZ !== 0) {
+          targetGradX = A.orbSlopeGradX;
+          targetGradZ = A.orbSlopeGradZ;
+        }
+
         // 全サンプル点でめり込みゼロを保証する底面中心高さ supportBotY を算出
         let supportBotY = deckY;
-        for (let k = 0; k < pts.length; k++) {
-          const p = pts[k];
+        for (let k = 0; k < samplePtsLen; k++) {
+          const p = samplePtsPool[k];
           const reqY = p.h - targetGradX * p.ox - targetGradZ * p.oz;
           if (reqY > supportBotY) supportBotY = reqY;
         }
 
-        // 実際にこのメダルAの底面を支えている下層メダル群 (supportCoins) をすべて抽出
-        for (let k = 0; k < pts.length; k++) {
-          const p = pts[k];
+        // 実際にこのオブジェクトAの底面を支えている下層オブジェクト群 (supportCoins) をすべて抽出
+        for (let k = 0; k < samplePtsLen; k++) {
+          const p = samplePtsPool[k];
           if (!p.coin) continue;
           const planeH = supportBotY + targetGradX * p.ox + targetGradZ * p.oz;
-          if (planeH - p.h <= 0.025 && !A.supportCoins.includes(p.coin)) {
+          if (planeH - p.h <= 0.028 && !A.supportCoins.includes(p.coin)) {
             A.supportCoins.push(p.coin);
           }
         }
@@ -2645,36 +3469,27 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
           A.supportCoins.push(supportCoin);
         }
 
-        // 傾いた円柱の法線方向の厚み補正（球体オーブの場合は球面底部高さ）を加えて3D中心座標 supportY を決定
-        if (A.type === 'orb') {
-          let maxSphereCenterY = deckY + r;
-          for (let k = 0; k < pts.length; k++) {
-            const p = pts[k];
-            const d2 = p.ox * p.ox + p.oz * p.oz;
-            if (d2 < r * r * 0.92) {
-              const sphereVerticalOffset = Math.sqrt(Math.max(0, r * r - d2));
-              const reqCenterY = p.h + sphereVerticalOffset;
-              if (reqCenterY > maxSphereCenterY) {
-                maxSphereCenterY = reqCenterY;
-              }
-            }
-          }
-          supportY = maxSphereCenterY;
-        } else {
-          const normScale = Math.sqrt(1 + targetGradX * targetGradX + targetGradZ * targetGradZ);
-          supportY = supportBotY + h * normScale;
-        }
+        // 傾いた円柱/直方体の法線方向の厚み補正を加えて3D中心座標 supportY を決定
+        const normScale = Math.sqrt(1 + targetGradX * targetGradX + targetGradZ * targetGradZ);
+        supportY = supportBotY + h * normScale;
       }
     }
 
     if (supportY > -100 && pa.y <= supportY + 0.05) {
+      // 落下着地時に傾斜面へ当たった場合、垂直落下速度の一部を斜面下方向の滑り速度へ自然に変換
+      if (va.y < -1.2 && (Math.abs(targetGradX) > 0.08 || Math.abs(targetGradZ) > 0.08)) {
+        const deflect = Math.min(1.6, Math.abs(va.y) * 0.22);
+        va.x -= targetGradX * deflect;
+        va.z -= targetGradZ * deflect;
+      }
+
       pa.y = supportY;
       // 跳ね返り完全ゼロ！着地した瞬間に垂直速度を0にする
       if (va.y < 0) va.y = 0;
       if (va.y > 0.2) va.y = 0;
       A.grounded = true;
 
-      // 下のコインに乗っている場合、強い静止摩擦(100%追従)で下層コイン群の移動量に完全同期させる
+      // 下のコイン/インゴットに乗っている場合、強い静止摩擦で下層オブジェクト群の移動量に同期させる
       // これにより、タワーや重なったメダルの下段が押された時も崩れず一体となって手前へ移動する
       if (A.supportCoins.length > 0) {
         let sumStepDx = 0;
@@ -2689,7 +3504,7 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
         const avgStepDz = sumStepDz / scLen;
 
         // 既に自身がStep A/Bで移動した分との差分を加算することで、何十層積まれたタワーでも100%等速で一体追従させる
-        const carryRate = A.type === 'orb' ? 0.85 : 1.0;
+        const carryRate = A.type === 'orb' ? 0.88 : 1.0;
         const carryDx = (avgStepDx - A.stepDx) * carryRate;
         const carryDz = (avgStepDz - A.stepDz) * carryRate;
         if (Math.abs(carryDx) > 0.00015 || Math.abs(carryDz) > 0.00015) {
@@ -2700,14 +3515,31 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
         }
 
         if (A.type === 'orb') {
-          // 球体オーブは下層メダルの傾斜 (targetGradX, targetGradZ) に沿って重力でコロコロと転がり落ちる！
-          va.x -= targetGradX * 16.0 * subDt;
-          va.z -= targetGradZ * 16.0 * subDt;
+          // 球体オーブは下層メダルの凹凸・傾斜 (targetGradX, targetGradZ) に沿って重力でコロコロと転がり落ちる！
+          va.x -= targetGradX * 15.0 * subDt;
+          va.z -= targetGradZ * 15.0 * subDt;
         } else {
-          // 重なっているメダルが微小速度で勝手にドリフトしないよう通常時は速度をゼロ固定
-          if (Math.hypot(va.x, va.z) < 1.5) {
-            va.x = 0;
-            va.z = 0;
+          const totalGrad = Math.hypot(targetGradX, targetGradZ);
+          // ダイヤインゴットの端や多段段差の縁に重心外で急角度 (totalGrad > 0.25) で引っかかっている場合は、
+          // 空中で不自然に固まらず重力で斜面を滑り落ちて自然な角度に落ち着かせる！
+          const isSteepOverhang =
+            !centerSupported &&
+            !A.pushed &&
+            totalGrad > 0.25 &&
+            stepHeightDiff > COIN_HEIGHT * 1.25;
+
+          if (isSteepOverhang) {
+            A.slidingOnSlope = true;
+            const slideAccel = Math.min(12.0, (totalGrad - 0.20) * 22.0);
+            const invG = 1 / totalGrad;
+            va.x -= targetGradX * invG * slideAccel * subDt;
+            va.z -= targetGradZ * invG * slideAccel * subDt;
+          } else {
+            // 通常のうろこ重なり (1段分の緩やかな傾斜) では金属静止摩擦でピタッと保持し、勝手なドリフトを防止
+            if (Math.hypot(va.x, va.z) < 1.5) {
+              va.x = 0;
+              va.z = 0;
+            }
           }
           if (A.type === 'ingot') {
             A.body.angularVelocity.set(0, 0, 0);
@@ -2715,14 +3547,14 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
         }
       }
 
-      // エッジ先端に差し掛かったコイン・オーブは前方に傾きながら滑り・転がり落ちる (gradZ < 0 で前方 +Z 側が下がる)
-      const nearUpperEdge = overUpper && pa.z > pusherFrontZ - r * 0.50;
-      const nearFrontEdge = overLower && pa.z > FRONT_EDGE_Z - r * 0.50;
+      // エッジ先端に差し掛かったコイン・インゴット・オーブは前方に傾きながら滑り・転がり落ちる (gradZ < 0 で前方 +Z 側が下がる)
+      const nearUpperEdge = overUpper && pa.z > pusherFrontZ - r * 0.52;
+      const nearFrontEdge = overLower && pa.z > FRONT_EDGE_Z - r * 0.52;
       if (nearUpperEdge || nearFrontEdge) {
         const edgeZ = nearUpperEdge ? pusherFrontZ : FRONT_EDGE_Z;
-        const overhangRatio = Math.max(0, (pa.z - (edgeZ - r * 0.50)) / (r * 0.50));
-        targetGradZ -= overhangRatio * 0.48;
-        if (va.z < 0.55) va.z = 0.55;
+        const overhangRatio = Math.max(0, (pa.z - (edgeZ - r * 0.52)) / (r * 0.52));
+        targetGradZ -= overhangRatio * 0.52;
+        if (va.z < 0.60) va.z = 0.60;
       }
 
       clampHorizontalBoundaries(A, pusherFrontZ, pusherVz);
@@ -2753,14 +3585,23 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
     } else {
       A.grounded = false;
       // 落下中（上段から下段へ落ちる時や手前エッジから落ちる時）
-      if (pa.z > pusherFrontZ && pa.z < pusherFrontZ + r + 0.02 && pa.y < PUSHER_TOP_Y + h) {
-        // 上段エッジから落下中にプッシャー前面角に引っかからないよう僅かに前へクリアする
-        pa.z = pusherFrontZ + r + 0.01;
+      // 傾いた姿勢に応じた実効水平半径でプッシャー前面との干渉を滑らかにクリアする（不自然な瞬間ワープを防止）
+      if (pa.y < PUSHER_TOP_Y - 0.01 && pa.z > pusherFrontZ - 0.2) {
+        const gz = A.gradZ || 0;
+        const cosTilt = 1 / Math.sqrt(1 + gz * gz);
+        const effR = r * cosTilt + h * Math.abs(gz) * cosTilt;
+        if (pa.z < pusherFrontZ + effR + 0.01) {
+          pa.z = pusherFrontZ + effR + 0.01;
+          if (va.z < Math.max(0.4, pusherVz)) va.z = Math.max(0.4, pusherVz);
+        }
       }
-      if (A.type === 'coin') {
-        // 落下中はワールド空間の前方(+Z側が下がる方向 = gradZ < 0)へ自然に傾く
-        const nextGradZ = Math.max(-1.8, (A.gradZ || 0) - subDt * 6.5);
-        applyDeckCoinOrientation(A, (A.gradX || 0) * 0.95, nextGradZ);
+      if (A.type === 'coin' || A.type === 'ingot') {
+        // 段差エッジからの落下時は前方(+Z側が下がる方向 = gradZ < 0)へ自然に傾き、上空からの降下時は緩やかに姿勢を整える
+        const isEdgeDrop = pa.y < PUSHER_TOP_Y + 0.35;
+        const nextGradZ = isEdgeDrop
+          ? Math.max(-1.6, (A.gradZ || 0) - subDt * 5.8)
+          : (A.gradZ || 0) * 0.94;
+        applyDeckCoinOrientation(A, (A.gradX || 0) * 0.94, nextGradZ);
       } else if (A.type === 'orb') {
         A.body.angularVelocity.set(va.z / r, 0, -va.x / r);
       }
@@ -2814,7 +3655,6 @@ function animate(now) {
     feverBanner.classList.remove('hidden');
     feverTimerEl.textContent = feverTimeRemaining.toFixed(1);
     feverLight.intensity = 6 + Math.sin(now * 0.02) * 3;
-    updateSideGuards();
 
     // FEVER中は空から自動的にコインが降り注ぐ！
     if (!isSweepingForTower) {
@@ -2837,17 +3677,23 @@ function animate(now) {
     }
   }
 
-  // 14.3 スキルクールダウン更新
-  Object.values(skillCooldowns).forEach((sk) => {
+  // 14.3 スキルクールダウン更新 (変化時のみDOM更新)
+  for (let i = 0; i < skillList.length; i++) {
+    const sk = skillList[i];
     if (sk.remain > 0) {
       sk.remain = Math.max(0, sk.remain - dt);
-      sk.btn.disabled = true;
-      sk.cdEl.textContent = `${sk.remain.toFixed(1)}s`;
-    } else {
+      if (!sk.btn.disabled) sk.btn.disabled = true;
+      const text = `${sk.remain.toFixed(1)}s`;
+      if (sk.lastText !== text) {
+        sk.lastText = text;
+        sk.cdEl.textContent = text;
+      }
+    } else if (sk.lastText !== 'READY') {
       sk.btn.disabled = false;
+      sk.lastText = 'READY';
       sk.cdEl.textContent = 'READY';
     }
-  });
+  }
 
   // 14.4 120Hz 固定サブステップによる物理演算＆プッシャー移動（通常往復 or タワー出現用盤面クリア）
   const speedMult = (1 + (state.upgrades.pusherSpeed - 1) * 0.15) * (feverTimeRemaining > 0 ? 1.85 : 1.0);
@@ -2928,6 +3774,13 @@ function animate(now) {
 
     const vz = (targetZ - pusherBody.position.z) / FIXED_DT;
 
+    // チャッカーリングの水平位置と速度を120Hz物理ステップに完全同期して更新
+    const prevChackerX = chackerGroup.position.x;
+    chackerTime += FIXED_DT * 1.8;
+    const nextChackerX = Math.sin(chackerTime) * 3.8;
+    chackerVx = (nextChackerX - prevChackerX) / FIXED_DT;
+    chackerGroup.position.x = nextChackerX;
+
     // world.step 実行前の各オブジェクトの水平座標を記録（速度積分による移動分もすべて上層メダルへ摩擦伝達するため）
     for (let i = 0; i < activeObjects.length; i++) {
       const o = activeObjects[i];
@@ -2946,12 +3799,9 @@ function animate(now) {
 
   syncPusherVisuals(pusherBody.position.z + PUSHER_DEPTH / 2);
 
-  // 14.5 チャッカーリングの横移動とサイズ更新
-  chackerTime += dt * 1.8;
-  const chackerX = Math.sin(chackerTime) * 3.8;
-  chackerGroup.position.x = chackerX;
+  // 14.5 チャッカーリングのサイズ・発光更新（上向き水平リングのためX-Z平面をスケール）
   const cScale = 1 + (state.upgrades.chackerWidth - 1) * 0.14;
-  chackerGroup.scale.set(cScale, cScale, 1);
+  chackerGroup.scale.set(cScale, 1, cScale);
 
   if (chackerFlashTimer > 0) {
     chackerFlashTimer -= dt;
@@ -2962,9 +3812,7 @@ function animate(now) {
     chackerRingMat.emissive.setHex(0x00ffcc);
   }
 
-  // 14.6 各オブジェクトのメッシュ同期・チャッカー通過判定・落下判定
-  const cRadius = getChackerRadius();
-
+  // 14.6 各オブジェクトのメッシュ同期・チャッカー通過演出・落下判定
   for (let i = activeObjects.length - 1; i >= 0; i--) {
     const obj = activeObjects[i];
     const pos = obj.body.position;
@@ -2972,18 +3820,14 @@ function animate(now) {
     obj.mesh.position.copy(pos);
     obj.mesh.quaternion.copy(obj.body.quaternion);
 
-    // チャッカー通過判定 (ピンボードを落下中にリングを通過したか)
-    if (!obj.chackerChecked && pos.y < 3.9 && pos.y > 2.5 && pos.z < -2.1) {
-      const dx = pos.x - chackerGroup.position.x;
-      const dy = pos.y - chackerGroup.position.y;
-      if (Math.hypot(dx, dy) <= cRadius + 0.28) {
-        obj.chackerChecked = true;
-        chackerFlashTimer = 0.35;
-        sfx.chackerPass();
-        addSlotStock(1);
-        const scr = projectToScreen(obj.mesh.position);
-        createFloatingPopup('🎯 SLOT IN!!', scr.x, scr.y, '#00ffcc');
-      }
+    // チャッカー通過演出 (物理ステップ内で上向きリングを上から下へちゃんとくぐり抜けた瞬間のみ発動)
+    if (obj.chackerPassed) {
+      obj.chackerPassed = false;
+      chackerFlashTimer = 0.35;
+      sfx.chackerPass();
+      addSlotStock(1);
+      const scr = projectToScreen(obj.mesh.position);
+      createFloatingPopup('🎯 SLOT IN!!', scr.x, scr.y, '#00ffcc');
     }
 
     // 落下判定
@@ -3005,7 +3849,7 @@ function animate(now) {
         } else if (obj.type === 'ingot') {
           sfx.coinScore(true);
           recordEarning(obj.value);
-          createFloatingPopup(`💎 ダイヤインゴット +${formatNumber(obj.value)}!!`, scr.x, scr.y, '#38bdf8');
+          createFloatingPopup(`💎 エメラルド +${formatNumber(obj.value)}!!`, scr.x, scr.y, '#34d399');
         } else {
           sfx.coinScore(false);
           recordEarning(obj.value);
