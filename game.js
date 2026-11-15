@@ -12,14 +12,17 @@ const SUFFIXES = [
 function formatNumber(num) {
   if (!Number.isFinite(num)) return '∞';
   if (Math.abs(num) < 1000) {
-    return Number.isInteger(num) ? num.toString() : num.toFixed(1);
+    return Number.isInteger(num) ? num.toString() : (Math.floor(num * 10) / 10).toFixed(1);
   }
   const tier = Math.floor(Math.log10(Math.abs(num)) / 3);
   if (tier <= 0) return Math.floor(num).toString();
   const suffix = SUFFIXES[tier] || `e${tier * 3}`;
   const scale = Math.pow(10, tier * 3);
   const scaled = num / scale;
-  return scaled.toFixed(scaled < 10 ? 2 : scaled < 100 ? 1 : 0) + suffix;
+  const decimals = scaled < 10 ? 2 : scaled < 100 ? 1 : 0;
+  const factor = Math.pow(10, decimals);
+  const truncated = Math.floor((scaled + 1e-9) * factor) / factor;
+  return truncated.toFixed(decimals) + suffix;
 }
 
 // ============================================================================
@@ -118,7 +121,7 @@ class SoundSystem {
 const sfx = new SoundSystem();
 
 // ============================================================================
-// 3. コイン進化ティア定義 (5レベルごとに見た目と倍率が進化！)
+// 3. コイン進化ティア定義 (VIPコイン価値強化1レベルごとに見た目が進化！)
 // ============================================================================
 const COIN_TIERS = [
   { name: 'ブロンズメダル', color: 0xd97706, emissive: 0x220a00, metalness: 0.75, roughness: 0.3, css: '#d97706' },
@@ -139,15 +142,15 @@ const COIN_TIERS = [
 // ============================================================================
 const DEFAULT_STATE = {
   coins: 120,
-  lifetimeCoins: 120,
+  lifetimeCoins: 0,
   vipChips: 0,
   jackpotPool: 5000,
   orbsCollected: 0,
   upgrades: {
-    coinValue: 1,
     autoDrop: 0,
     pusherSpeed: 1,
     pusherStroke: 1,
+    slotMaxStock: 1,
     sideGuard: 0,
     chackerWidth: 1,
     slotMultiplier: 1,
@@ -190,8 +193,8 @@ function saveState() {
 
 // 計算ヘルパー
 function getTierIndex() {
-  const lvl = state.upgrades.coinValue;
-  return Math.min(COIN_TIERS.length - 1, Math.floor((lvl - 1) / 5));
+  const lvl = state.vipUpgrades.permMult || 0;
+  return Math.min(COIN_TIERS.length - 1, Math.max(0, lvl));
 }
 
 function getVipMultiplier() {
@@ -201,24 +204,15 @@ function getVipMultiplier() {
 }
 
 function getBaseCoinValue() {
-  const lvl = state.upgrades.coinValue;
-  const tierMilestone = Math.floor((lvl - 1) / 5);
-  // レベル毎に+35%成長 + 5レベルごとに進化ボーナスx2.5倍！
-  const raw = Math.pow(1.35, lvl - 1) * Math.pow(2.5, tierMilestone);
-  return Math.max(1, raw * getVipMultiplier());
+  return Math.max(1, getVipMultiplier());
+}
+
+function getMaxSlotStock() {
+  return 10 + ((state.upgrades.slotMaxStock || 1) - 1) * 5;
 }
 
 // アップグレードカタログ
 const CORE_UPGRADES = [
-  {
-    id: 'coinValue',
-    name: '🪙 コイン基本価値強化',
-    desc: 'コイン1枚あたりの獲得スコアを増加（5Lv毎に進化＆2.5倍！）',
-    baseCost: 15,
-    costScale: 1.55,
-    maxLevel: 999,
-    effectText: (lvl) => `現在: ${formatNumber(getBaseCoinValue())} /枚`
-  },
   {
     id: 'autoDrop',
     name: '🤖 オートドロッパー',
@@ -254,6 +248,15 @@ const CORE_UPGRADES = [
     costScale: 2.1,
     maxLevel: 15,
     effectText: (lvl) => `ストローク +${((lvl - 1) * 0.12).toFixed(2)}m`
+  },
+  {
+    id: 'slotMaxStock',
+    name: '🔋 スロット保留上限拡張',
+    desc: 'デジタルスロットの保留ストック最大数を +5個 ずつ増やします',
+    baseCost: 75,
+    costScale: 1.85,
+    maxLevel: 19,
+    effectText: (lvl) => `最大保留 ${10 + (lvl - 1) * 5} 個`
   }
 ];
 
@@ -279,11 +282,11 @@ const GIMMICK_UPGRADES = [
   {
     id: 'slotMultiplier',
     name: '🎰 スロット配当インフレ',
-    desc: 'スロット当選時のボーナス枚数・配当倍率を大幅強化',
+    desc: 'スロット当選時のボーナス配当倍率を強化',
     baseCost: 150,
     costScale: 2.0,
     maxLevel: 50,
-    effectText: (lvl) => `配当倍率 x${Math.pow(1.45, lvl - 1).toFixed(1)}`
+    effectText: (lvl) => `配当倍率 x${Math.pow(1.12, lvl - 1).toFixed(2)}`
   },
   {
     id: 'orbChance',
@@ -300,9 +303,9 @@ const VIP_UPGRADES = [
   {
     id: 'permMult',
     name: '💎 カジノオーナー権威',
-    desc: '全コインの獲得価値が永続的に 1.5倍 ずつ乗算増加',
+    desc: '全コインの獲得価値が永続的に 1.5倍 ずつ乗算増加（1Lv毎にメダルの色が進化！）',
     baseCost: 1,
-    costScale: 2.0,
+    costScale: 1.0,
     maxLevel: 100,
     effectText: (lvl) => `乗算 x${Math.pow(1.5, lvl).toFixed(2)}`
   },
@@ -310,8 +313,8 @@ const VIP_UPGRADES = [
     id: 'jackpotBoost',
     name: '🏆 ジャックポット初期＆蓄積強化',
     desc: 'プログレッシブJPの増加速度と当選倍率が大幅アップ',
-    baseCost: 2,
-    costScale: 2.2,
+    baseCost: 1,
+    costScale: 1.0,
     maxLevel: 50,
     effectText: (lvl) => `JP倍率 x${(1 + lvl * 0.5).toFixed(1)}`
   },
@@ -319,8 +322,8 @@ const VIP_UPGRADES = [
     id: 'feverDuration',
     name: '🔥 確変FEVER延長',
     desc: '777当選時のFEVERタイム持続時間を +4秒 ずつ延長',
-    baseCost: 2,
-    costScale: 2.5,
+    baseCost: 1,
+    costScale: 1.0,
     maxLevel: 15,
     effectText: (lvl) => `持続 ${20 + lvl * 4}秒`
   },
@@ -329,7 +332,7 @@ const VIP_UPGRADES = [
     name: '🚀 転生時スタートダッシュ',
     desc: '転生直後の初期所持コインを大幅増加',
     baseCost: 1,
-    costScale: 2.5,
+    costScale: 1.0,
     maxLevel: 30,
     effectText: (lvl) => `初期 ${formatNumber(120 * Math.pow(5, lvl))} 枚`
   }
@@ -1445,11 +1448,14 @@ const reelEls = [
   document.getElementById('reel-2')
 ];
 const slotStockEl = document.getElementById('slot-stock');
+const slotMaxStockEl = document.getElementById('slot-max-stock');
 const slotStatusEl = document.getElementById('slot-status');
 
 function addSlotStock(amount = 1) {
-  slotStock = Math.min(10, slotStock + amount);
+  const maxStock = getMaxSlotStock();
+  slotStock = Math.min(maxStock, slotStock + amount);
   slotStockEl.textContent = slotStock;
+  if (slotMaxStockEl) slotMaxStockEl.textContent = maxStock;
   if (!slotSpinning && slotStock > 0) {
     startNextSlotSpin();
   }
@@ -1464,31 +1470,41 @@ function startNextSlotSpin() {
 
   reelEls.forEach((r) => r.classList.add('spinning'));
 
-  // 当選抽選ロジック (オーブ確率強化を反映)
-  const orbBonus = (state.upgrades.orbChance - 1) * 0.015;
+  // 当選抽選ロジック (従来より当選率・抽選倍率を引き下げて緊張感のあるバランスに調整)
+  const orbBonus = (state.upgrades.orbChance - 1) * 0.01;
   const roll = Math.random();
   let outcome = 'MISS';
-  let finalReels = ['1', '3', '5'];
+  let finalReels = ['7', '🔮', '🪙'];
 
-  if (roll < 0.11) {
-    outcome = 'FEVER'; // 777: 確変フィーバータイム！
+  if (roll < 0.05) {
+    outcome = 'FEVER'; // 777: 確変フィーバータイム (5%)
     finalReels = ['7', '7', '7'];
-  } else if (roll < 0.25 + orbBonus) {
-    outcome = 'ORB'; // ORB召喚
+  } else if (roll < 0.13 + orbBonus) {
+    outcome = 'ORB'; // ORB召喚 (8% + α)
     finalReels = ['🔮', '🔮', '🔮'];
-  } else if (roll < 0.31 + orbBonus * 0.5) {
-    outcome = 'TOW'; // メダルタワー召喚（超巨大タワー化に伴い出現率を調整）
+  } else if (roll < 0.17 + orbBonus * 0.5) {
+    outcome = 'TOW'; // メダルタワー召喚 (4% + α)
     finalReels = ['🏰', '🏰', '🏰'];
-  } else if (roll < 0.56 + orbBonus) {
-    outcome = 'ING'; // エメラルド召喚
+  } else if (roll < 0.29 + orbBonus) {
+    outcome = 'ING'; // エメラルド召喚 (12% + α)
     finalReels = ['💎', '💎', '💎'];
-  } else if (roll < 0.82) {
-    outcome = 'SHOWER'; // コインシャワー
+  } else if (roll < 0.47 + orbBonus) {
+    outcome = 'SHOWER'; // コインシャワー (18%)
     finalReels = ['🪙', '🪙', '🪙'];
-  } else {
-    // リーチハズレでも少しコイン還元
+  } else if (roll < 0.70) {
+    // リーチ小当たり (23%)
     outcome = 'SMALL';
     finalReels = ['7', '7', '🪙'];
+  } else {
+    // ハズレ (30%)
+    outcome = 'MISS';
+    const missPatterns = [
+      ['7', '🔮', '🪙'],
+      ['💎', '7', '🔮'],
+      ['🪙', '🏰', '💎'],
+      ['🔮', '🪙', '7']
+    ];
+    finalReels = missPatterns[Math.floor(Math.random() * missPatterns.length)];
   }
 
   const spinInterval = setInterval(() => {
@@ -1514,7 +1530,7 @@ function startNextSlotSpin() {
 }
 
 function resolveSlotOutcome(outcome) {
-  const slotMult = Math.pow(1.45, state.upgrades.slotMultiplier - 1);
+  const slotMult = Math.pow(1.12, state.upgrades.slotMultiplier - 1);
   const baseVal = getBaseCoinValue() * slotMult;
 
   if (outcome === 'FEVER') {
@@ -1539,7 +1555,7 @@ function resolveSlotOutcome(outcome) {
     }
   } else if (outcome === 'SHOWER') {
     sfx.slotWin(false);
-    const count = 18;
+    const count = 12;
     slotStatusEl.textContent = `🪙 コインシャワー (+${count}枚降臨)!!`;
     for (let i = 0; i < count; i++) {
       setTimeout(() => {
@@ -1548,15 +1564,17 @@ function resolveSlotOutcome(outcome) {
           y: 2.8 + (i % 3) * 0.45,
           z: -1.4 + Math.random() * 4.2,
           type: 'coin',
-          customValue: baseVal * 1.5
+          customValue: baseVal * 1.2
         });
       }, i * 55);
     }
-  } else {
-    slotStatusEl.textContent = '✨ 小当たり！コイン3枚補充';
-    for (let i = -1; i <= 1; i++) {
-      spawnCoin({ x: i * 2.2 + (Math.random() - 0.5) * 0.5, y: 2.6, z: -1.2, type: 'coin', customValue: baseVal });
+  } else if (outcome === 'SMALL') {
+    slotStatusEl.textContent = '✨ リーチ小当たり！コイン2枚補充';
+    for (let i = 0; i < 2; i++) {
+      spawnCoin({ x: (i === 0 ? -1.5 : 1.5) + (Math.random() - 0.5) * 0.5, y: 2.6, z: -1.2, type: 'coin', customValue: baseVal });
     }
+  } else {
+    slotStatusEl.textContent = '💨 ハズレ... 次回に期待！';
   }
 
   setTimeout(() => {
@@ -1861,13 +1879,17 @@ function tryBuyUpgrade(def, lvlStore, isVip) {
     state.coins -= curCost;
   }
   lvlStore[def.id] = curLvl + 1;
-  if (def.id === 'coinValue') {
+  if (def.id === 'permMult') {
     const newTierIdx = getTierIndex();
+    const newBaseVal = getBaseCoinValue();
     for (let i = 0; i < activeObjects.length; i++) {
       const o = activeObjects[i];
-      if (o.type === 'coin' && o.tierIdx !== newTierIdx) {
-        o.tierIdx = newTierIdx;
-        o.mesh.material = tierMaterials[newTierIdx];
+      if (o.type === 'coin') {
+        if (o.tierIdx !== newTierIdx) {
+          o.tierIdx = newTierIdx;
+          o.mesh.material = tierMaterials[newTierIdx];
+        }
+        o.value = o.inTower ? newBaseVal * 3 : newBaseVal;
       }
     }
   }
@@ -1970,11 +1992,10 @@ function refreshShopLists() {
   }
 }
 
-// 転生で獲得可能なVIPチップ計算
+// 転生で獲得可能なVIPチップ計算（1回の転生につき固定で 1 VIP 獲得）
+const PRESTIGE_REQUIRED_COINS = 8000;
 function calcPendingVipChips() {
-  // 累計10,000コインからVIPチップ獲得可能 (平方根スケール)
-  const totalPotential = Math.floor(Math.pow(state.lifetimeCoins / 8000, 0.55));
-  return Math.max(0, totalPotential - state.vipChips);
+  return state.lifetimeCoins >= PRESTIGE_REQUIRED_COINS ? 1 : 0;
 }
 
 document.getElementById('btn-prestige').addEventListener('click', () => {
@@ -1984,6 +2005,7 @@ document.getElementById('btn-prestige').addEventListener('click', () => {
   state.vipChips += gain;
   const startCoins = 120 * Math.pow(5, state.vipUpgrades.startingCoins);
   state.coins = startCoins;
+  state.lifetimeCoins = 0;
   state.orbsCollected = 0;
   state.jackpotPool = 5000 * getVipMultiplier();
   state.upgrades = structuredClone(DEFAULT_STATE.upgrades);
@@ -2075,19 +2097,29 @@ function updateUI() {
     if (dot) dot.classList.toggle('filled', i < state.orbsCollected);
   }
 
+  // スロット最大保留数表示
+  if (slotMaxStockEl) {
+    slotMaxStockEl.textContent = getMaxSlotStock();
+  }
+
   // コインティア表示
   const tIdx = getTierIndex();
   const tier = COIN_TIERS[tIdx];
   tierSwatch.style.background = tier.css;
   tierName.textContent = tier.name;
-  tierSub.textContent = `基本価値 Lv.${state.upgrades.coinValue} (5Lv毎に進化＆価値2.5倍!)`;
+  tierSub.textContent = `VIPコイン価値 Lv.${state.vipUpgrades.permMult} (1Lv毎に進化＆価値1.5倍!)`;
 
   // 転生タブ更新
   const gain = calcPendingVipChips();
-  presLifetime.textContent = formatNumber(state.lifetimeCoins);
+  presLifetime.textContent = `${formatNumber(state.lifetimeCoins)} / ${formatNumber(PRESTIGE_REQUIRED_COINS)}`;
   presGain.textContent = `+${formatNumber(gain)} VIP`;
   btnPrestige.disabled = gain <= 0;
-  btnPrestige.textContent = gain > 0 ? `👑 転生する (+${formatNumber(gain)} VIP)` : '累計8,000以上で転生可能';
+  if (gain > 0) {
+    btnPrestige.textContent = `👑 転生する (+${formatNumber(gain)} VIP)`;
+  } else {
+    const remain = Math.max(1, Math.ceil(PRESTIGE_REQUIRED_COINS - state.lifetimeCoins));
+    btnPrestige.textContent = `獲得 8,000 以上で転生可能 (あと ${formatNumber(remain)})`;
+  }
 }
 
 // ============================================================================
@@ -3829,7 +3861,7 @@ function animate(now) {
 
   // 14.4 120Hz 固定サブステップによる物理演算＆プッシャー移動＆タワー出現ハッチ制御
   const speedMult = (1 + (state.upgrades.pusherSpeed - 1) * 0.15) * (feverTimeRemaining > 0 ? 1.85 : 1.0);
-  const strokeHalf = 1.10 + (state.upgrades.pusherStroke - 1) * 0.06;
+  const strokeHalf = 0.85 + (state.upgrades.pusherStroke - 1) * 0.06;
   const omega = 1.65 * speedMult;
 
   const FIXED_DT = 1 / 120;
