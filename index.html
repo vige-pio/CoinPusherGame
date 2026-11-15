@@ -309,16 +309,16 @@ const sfx = new SoundSystem();
 // ============================================================================
 const COIN_TIERS = [
   { name: 'ブロンズメダル', color: 0xd97706, emissive: 0x220a00, metalness: 0.75, roughness: 0.3, css: '#d97706' },
-  { name: 'シルバーメダル', color: 0xe2e8f0, emissive: 0x111827, metalness: 0.9, roughness: 0.2, css: '#e2e8f0' },
-  { name: 'ゴールドメダル', color: 0xffd700, emissive: 0x332200, metalness: 0.88, roughness: 0.22, css: '#ffd700' },
-  { name: 'エメラルドメダル', color: 0x10b981, emissive: 0x052e16, metalness: 0.75, roughness: 0.18, css: '#10b981' },
-  { name: 'ルビーメダル', color: 0xf43f5e, emissive: 0x4c0519, metalness: 0.78, roughness: 0.18, css: '#f43f5e' },
-  { name: 'サファイアメダル', color: 0x3b82f6, emissive: 0x172554, metalness: 0.82, roughness: 0.16, css: '#3b82f6' },
-  { name: 'アメジストメダル', color: 0xa855f7, emissive: 0x3b0764, metalness: 0.85, roughness: 0.15, css: '#a855f7' },
-  { name: 'ダイヤモンドメダル', color: 0x67e8f9, emissive: 0x083344, metalness: 0.95, roughness: 0.08, css: '#67e8f9' },
-  { name: 'オリハルコンメダル', color: 0xfacc15, emissive: 0x713f12, metalness: 0.95, roughness: 0.1, css: '#facc15' },
-  { name: 'コスミックメダル', color: 0xf472b6, emissive: 0x831843, metalness: 0.96, roughness: 0.08, css: '#f472b6' },
-  { name: 'アンチマターメダル', color: 0xc084fc, emissive: 0x581c87, metalness: 1.0, roughness: 0.05, css: '#c084fc' }
+  { name: 'シルバーメダル', color: 0xe2e8f0, emissive: 0x111827, metalness: 0.82, roughness: 0.22, css: '#e2e8f0' },
+  { name: 'ゴールドメダル', color: 0xffd700, emissive: 0x332200, metalness: 0.80, roughness: 0.22, css: '#ffd700' },
+  { name: 'エメラルドメダル', color: 0x10b981, emissive: 0x052e16, metalness: 0.75, roughness: 0.20, css: '#10b981' },
+  { name: 'ルビーメダル', color: 0xf43f5e, emissive: 0x4c0519, metalness: 0.76, roughness: 0.20, css: '#f43f5e' },
+  { name: 'サファイアメダル', color: 0x3b82f6, emissive: 0x172554, metalness: 0.78, roughness: 0.20, css: '#3b82f6' },
+  { name: 'アメジストメダル', color: 0xa855f7, emissive: 0x3b0764, metalness: 0.78, roughness: 0.20, css: '#a855f7' },
+  { name: 'ダイヤモンドメダル', color: 0x67e8f9, emissive: 0x083344, metalness: 0.78, roughness: 0.20, css: '#67e8f9' },
+  { name: 'オリハルコンメダル', color: 0xfacc15, emissive: 0x422006, metalness: 0.80, roughness: 0.20, css: '#facc15' },
+  { name: 'コスミックメダル', color: 0xf472b6, emissive: 0x500724, metalness: 0.78, roughness: 0.20, css: '#f472b6' },
+  { name: 'アンチマターメダル', color: 0xc084fc, emissive: 0x3b0764, metalness: 0.78, roughness: 0.20, css: '#c084fc' }
 ];
 
 // ============================================================================
@@ -896,8 +896,14 @@ function createMedalFaceTexture() {
   const ctx = canvas.getContext('2d');
 
   // ベース
-  ctx.fillStyle = '#d4d4d8';
+  ctx.fillStyle = '#b8b8c2';
   ctx.fillRect(0, 0, 256, 256);
+
+  // 内側凹みフィールド（浮き彫りの星やドットがくっきり際立つように一段暗くする）
+  ctx.fillStyle = '#82828e';
+  ctx.beginPath();
+  ctx.arc(128, 128, 96, 0, Math.PI * 2);
+  ctx.fill();
 
   // 外周リムリング
   ctx.strokeStyle = '#ffffff';
@@ -907,26 +913,31 @@ function createMedalFaceTexture() {
   ctx.stroke();
 
   // 内周溝リング
-  ctx.strokeStyle = '#71717a';
-  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#3f3f46';
+  ctx.lineWidth = 7;
   ctx.beginPath();
   ctx.arc(128, 128, 96, 0, Math.PI * 2);
   ctx.stroke();
 
-  // ドット装飾
-  ctx.fillStyle = '#ffffff';
+  // ドット装飾（陰影縁取り付き）
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2;
+    const dx = 128 + Math.cos(a) * 82;
+    const dy = 128 + Math.sin(a) * 82;
+    ctx.fillStyle = '#3f3f46';
     ctx.beginPath();
-    ctx.arc(128 + Math.cos(a) * 84, 128 + Math.sin(a) * 84, 4, 0, Math.PI * 2);
+    ctx.arc(dx, dy, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(dx, dy, 4, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 中央スター刻印
-  ctx.fillStyle = '#f4f4f5';
+  // 中央スター刻印（陰影縁取り＋ハイライトで高ティアでもくっきり視認可能に）
   ctx.beginPath();
   for (let i = 0; i < 10; i++) {
-    const r = i % 2 === 0 ? 48 : 22;
+    const r = i % 2 === 0 ? 50 : 23;
     const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
     const x = 128 + Math.cos(a) * r;
     const y = 128 + Math.sin(a) * r;
@@ -934,6 +945,10 @@ function createMedalFaceTexture() {
     else ctx.lineTo(x, y);
   }
   ctx.closePath();
+  ctx.strokeStyle = '#3f3f46';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
   ctx.fill();
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -1017,11 +1032,12 @@ const tierMaterials = COIN_TIERS.map((t) => {
   const faceMat = new THREE.MeshStandardMaterial({
     color: t.color,
     emissive: t.emissive,
+    emissiveMap: medalFaceTex,
     metalness: t.metalness,
     roughness: t.roughness,
     map: medalFaceTex,
     bumpMap: medalFaceTex,
-    bumpScale: 0.015
+    bumpScale: 0.035
   });
   const rimColor = new THREE.Color(t.color).multiplyScalar(0.55);
   const rimMat = new THREE.MeshStandardMaterial({
@@ -2032,6 +2048,16 @@ function tryBuyUpgrade(def, lvlStore, isVip) {
     state.coins -= curCost;
   }
   lvlStore[def.id] = curLvl + 1;
+  if (def.id === 'coinValue') {
+    const newTierIdx = getTierIndex();
+    for (let i = 0; i < activeObjects.length; i++) {
+      const o = activeObjects[i];
+      if (o.type === 'coin' && o.tierIdx !== newTierIdx) {
+        o.tierIdx = newTierIdx;
+        o.mesh.material = tierMaterials[newTierIdx];
+      }
+    }
+  }
   sfx.buyUpgrade();
   updateSideGuards();
   saveState();
