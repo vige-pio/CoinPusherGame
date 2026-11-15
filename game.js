@@ -355,10 +355,10 @@ scene.fog = new THREE.FogExp2(0x090d1a, 0.018);
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 120);
 
 const CAMERA_PRESETS = [
-  { name: '標準', pos: new THREE.Vector3(0, 11.5, 15.8), look: new THREE.Vector3(0, 1.2, 0.2) },
+  { name: '標準', pos: new THREE.Vector3(0, 12.2, 17.8), look: new THREE.Vector3(0, 1.0, 1.1) },
   { name: '上部ピンボード', pos: new THREE.Vector3(0, 8.8, 10.5), look: new THREE.Vector3(0, 4.2, -3.2) },
-  { name: 'エッジ迫力', pos: new THREE.Vector3(0, 5.2, 12.2), look: new THREE.Vector3(0, 0.2, 2.5) },
-  { name: '斜め俯瞰', pos: new THREE.Vector3(9.5, 11.8, 13.5), look: new THREE.Vector3(0, 1.0, 0.0) }
+  { name: 'エッジ迫力', pos: new THREE.Vector3(0, 5.4, 14.4), look: new THREE.Vector3(0, 0.2, 4.2) },
+  { name: '斜め俯瞰', pos: new THREE.Vector3(10.0, 12.5, 15.6), look: new THREE.Vector3(0, 0.9, 0.9) }
 ];
 let currentCamPreset = 0;
 
@@ -388,8 +388,8 @@ mainSpot.castShadow = true;
 mainSpot.shadow.mapSize.width = 2048;
 mainSpot.shadow.mapSize.height = 2048;
 mainSpot.shadow.camera.near = 2;
-mainSpot.shadow.camera.far = 40;
-const d = 11;
+mainSpot.shadow.camera.far = 42;
+const d = 13;
 mainSpot.shadow.camera.left = -d;
 mainSpot.shadow.camera.right = d;
 mainSpot.shadow.camera.top = d;
@@ -423,14 +423,14 @@ const matCoin = new CANNON.Material('coin');
 // ============================================================================
 const TABLE_WIDTH = 13.0; // X: -6.5 ~ +6.5
 const TABLE_HALF_W = TABLE_WIDTH / 2;
-const FRONT_EDGE_Z = 5.4; // これより手前(+Z)に落ちたら獲得！
+const FRONT_EDGE_Z = 7.6; // これより手前(+Z)に落ちたら獲得！（コイン2枚分＝+2.2延長）
 const BED_TOP_Y = 0.0;
 const PUSHER_TOP_Y = 1.10;
 const SCRAPER_FRONT_Z = -3.05;
 
-// 6.1 下段メインテーブル (上面 Y = 0.0, Z = -6.0 ~ +5.4)
-const bedDepth = 11.4;
-const bedCenterZ = -0.3;
+// 6.1 下段メインテーブル (上面 Y = 0.0, Z = -6.0 ~ +7.6)
+const bedDepth = 13.6;
+const bedCenterZ = 0.8;
 const bedGeo = new THREE.BoxGeometry(TABLE_WIDTH, 1.0, bedDepth);
 const bedMat = new THREE.MeshStandardMaterial({
   color: 0x162038,
@@ -454,12 +454,14 @@ edgeLineMesh.position.set(0, -0.02, FRONT_EDGE_Z);
 scene.add(edgeLineMesh);
 
 // 左右のガター（横落ちゾーン）の警告ネオンバー
+const gutterLen = FRONT_EDGE_Z - 0.2;
+const gutterCenterZ = 0.2 + gutterLen / 2;
 [-1, 1].forEach((dir) => {
   const gutterBar = new THREE.Mesh(
-    new THREE.BoxGeometry(0.18, 0.12, 5.2),
+    new THREE.BoxGeometry(0.18, 0.12, gutterLen),
     new THREE.MeshStandardMaterial({ color: 0xff2a55, emissive: 0xff1144, emissiveIntensity: 0.7 })
   );
-  gutterBar.position.set(dir * (TABLE_HALF_W + 0.05), -0.02, 2.8);
+  gutterBar.position.set(dir * (TABLE_HALF_W + 0.05), -0.02, gutterCenterZ);
   scene.add(gutterBar);
 });
 
@@ -571,7 +573,7 @@ function updateSideGuards() {
     ? 1.0
     : Math.min(0.9, state.upgrades.sideGuard * 0.06);
 
-  const maxLen = 5.2; // Z = +0.2 から +5.4 まで
+  const maxLen = FRONT_EDGE_Z - 0.2; // Z = +0.2 から FRONT_EDGE_Z まで
   const activeLen = Math.max(0.05, maxLen * ratio);
   const targetFrontZ = 0.2 + activeLen;
   currentSideGuardMaxZ = ratio <= 0.001 ? 0.2 : targetFrontZ;
@@ -692,7 +694,7 @@ function getChackerRadius() {
 // 7. 動的オブジェクト管理 (薄型リアルメダル形状・刻印テクスチャ・重厚物理)
 // ============================================================================
 const activeObjects = []; // { mesh, body, type, value, tierIdx, radius, halfH, chackerChecked, stuckTimer }
-const MAX_ACTIVE_OBJECTS = 320;
+const MAX_ACTIVE_OBJECTS = 420;
 
 // 本物のメダルらしい薄型プロポーション (直径 1.10 に対して厚み 0.09)
 const COIN_RADIUS = 0.55;
@@ -993,6 +995,7 @@ function createDynamicObject(type, tierIdx) {
     radius,
     halfH,
     inPinboard: false,
+    inHoleDrop: false,
     inTower: false,
     towerInitY: 0,
     towerBaseLayer: false,
@@ -1054,7 +1057,7 @@ function findNonOverlappingSpawnPos(x, y, z, radius, halfH, standUp) {
           const ux = dist > 0.001 ? dx / dist : 1;
           const uz = dist > 0.001 ? dz / dist : 0;
           tx = Math.max(-5.4, Math.min(5.4, op.x + ux * (minR * 1.08)));
-          tz = Math.max(-2.3, Math.min(5.2, op.z + uz * (minR * 1.08)));
+          tz = Math.max(-2.3, Math.min(FRONT_EDGE_Z - 0.2, op.z + uz * (minR * 1.08)));
           hit = true;
           break;
         }
@@ -1147,6 +1150,7 @@ function spawnCoin({
   }
 
   obj.inPinboard = enterPinboard;
+  obj.inHoleDrop = false;
   obj.inTower = Boolean(inTower);
   obj.towerInitY = towerInitY ?? sy;
   obj.towerBaseLayer = Boolean(towerBaseLayer);
@@ -1204,7 +1208,7 @@ function removeObjectAt(idx) {
 // 初期フィールドのコイン整列配置 (本物のメダルゲームのように薄く重厚に敷き詰める)
 function seedInitialTable() {
   // 下段フィールド 1層目（コイン直径 1.10 に対して十分な間隔を空けて初期干渉を防止）
-  for (let z = 1.40; z <= 5.05; z += 1.15) {
+  for (let z = 1.40; z <= 7.25; z += 1.15) {
     for (let x = -5.4; x <= 5.4; x += 1.16) {
       const jx = x + (Math.random() - 0.5) * 0.03;
       const jz = z + (Math.random() - 0.5) * 0.03;
@@ -1212,7 +1216,7 @@ function seedInitialTable() {
     }
   }
   // 下段フィールド 2層目（うろこ状に少し重なったメダル層）
-  for (let z = 1.85; z <= 4.55; z += 1.25) {
+  for (let z = 1.85; z <= 6.85; z += 1.25) {
     for (let x = -4.6; x <= 4.6; x += 1.35) {
       const jx = x + (Math.random() - 0.5) * 0.03;
       spawnCoin({ x: jx, y: BED_TOP_Y + COIN_HEIGHT * 1.5, z, type: 'coin', exactPos: true });
@@ -1233,47 +1237,110 @@ function seedInitialTable() {
     }
   }
   // 中央にオーブ配置
-  spawnCoin({ x: 0, y: BED_TOP_Y + COIN_HEIGHT * 2 + ORB_RADIUS, z: 2.8, type: 'orb', exactPos: true });
+  spawnCoin({ x: 0, y: BED_TOP_Y + COIN_HEIGHT * 2 + ORB_RADIUS, z: 3.6, type: 'orb', exactPos: true });
 }
 
 // ============================================================================
 // コインタワー出現シーケンス管理:
-// 1. RETRACT: プッシャーが露出していない状態(SCRAPER_FRONT_Z奥)まで完全に下げる（上段のコインを下段へ落とす）
-// 2. FULL_PUSH: プッシャーを最前面(FRONT_EDGE_Z)まで出し切ることで盤面の全コインを押し出してクリアする
-// 3. RETURN: プッシャーを定位置へ戻す
-// 4. クリアされた盤面の上にコインタワーのみを出現させる！
+// 1. OPEN_HOLE: タワー出現場所に円形の穴（ハッチ）が開き、その場所にあるコインだけが穴へ落下して消える（周囲のコインは落ちない）
+// 2. RISE_TOWER: 空いた穴からコインタワーがせり出して出現し、ハッチが閉じる
 // ============================================================================
+const TOWER_SPIRAL_RADIUS = 0.95;
+const TOWER_OUTER_RADIUS = TOWER_SPIRAL_RADIUS + COIN_RADIUS; // 1.50
+const TOWER_HOLE_RADIUS = TOWER_OUTER_RADIUS + 0.14; // 1.64
+
+// タワー出現場所に開く円形ハッチ（穴）の3Dメッシュ
+const towerHoleGroup = new THREE.Group();
+const holePitGeo = new THREE.CylinderGeometry(TOWER_HOLE_RADIUS, TOWER_HOLE_RADIUS, 0.03, 40);
+const holePitMat = new THREE.MeshBasicMaterial({ color: 0x02040a });
+const holePitMesh = new THREE.Mesh(holePitGeo, holePitMat);
+holePitMesh.position.y = BED_TOP_Y + 0.006;
+towerHoleGroup.add(holePitMesh);
+
+const holeRimGeo = new THREE.RingGeometry(TOWER_HOLE_RADIUS - 0.05, TOWER_HOLE_RADIUS + 0.12, 40);
+holeRimGeo.rotateX(-Math.PI / 2);
+const holeRimMat = new THREE.MeshStandardMaterial({
+  color: 0x38bdf8,
+  emissive: 0x00d4ff,
+  emissiveIntensity: 1.2,
+  side: THREE.DoubleSide
+});
+const holeRimMesh = new THREE.Mesh(holeRimGeo, holeRimMat);
+holeRimMesh.position.y = BED_TOP_Y + 0.024;
+towerHoleGroup.add(holeRimMesh);
+
+towerHoleGroup.visible = false;
+scene.add(towerHoleGroup);
+
 const towerSweep = {
-  phase: 'IDLE', // 'IDLE' | 'RETRACT' | 'WAIT_RETRACT' | 'FULL_PUSH' | 'WAIT_PUSH' | 'RETURN'
+  phase: 'IDLE', // 'IDLE' | 'OPEN_HOLE' | 'RISE_TOWER'
   timer: 0,
+  targetX: 0,
+  targetZ: 2.8,
+  holeScale: 0,
+  liftOffset: 0,
   queue: [] // [{ x, z }]
 };
 
-function spawnCoinTower(centerX = 0, centerZ = 2.6) {
+function startNextTowerHole() {
+  const next = towerSweep.queue.shift();
+  if (!next) {
+    towerSweep.phase = 'IDLE';
+    towerHoleGroup.visible = false;
+    return;
+  }
+  towerSweep.targetX = next.x;
+  towerSweep.targetZ = next.z;
+  towerSweep.phase = 'OPEN_HOLE';
+  towerSweep.timer = 0.55;
+  towerSweep.holeScale = 0.08;
+  towerSweep.liftOffset = 0;
+
+  towerHoleGroup.position.set(next.x, 0, next.z);
+  towerHoleGroup.scale.set(0.08, 1, 0.08);
+  towerHoleGroup.visible = true;
+
+  // タワー出現場所にある下段オブジェクトに穴落下フラグを付与（周囲のコインはそのまま残す）
+  for (let i = 0; i < activeObjects.length; i++) {
+    const o = activeObjects[i];
+    if (o.inPinboard || o.body.position.y >= PUSHER_TOP_Y - 0.05) continue;
+    const dist = Math.hypot(o.body.position.x - next.x, o.body.position.z - next.z);
+    if (dist < TOWER_HOLE_RADIUS + o.radius * 0.85) {
+      o.inHoleDrop = true;
+      o.inTower = false;
+      o.grounded = false;
+    } else if (o.inTower && dist < TOWER_OUTER_RADIUS * 2.1) {
+      o.inTower = false;
+    }
+  }
+
+  sfx.shake();
+  slotStatusEl.textContent = '🕳️ タワー出現ハッチ開放中...';
+  createFloatingPopup('🕳️ タワー出現ハッチ開放!!', window.innerWidth * 0.5, window.innerHeight * 0.42, '#38bdf8');
+}
+
+function spawnCoinTower(centerX = 0, centerZ = 2.8) {
   // 同時に2つ以上のタワーが出現しないよう、キューは常に単一タワーのみ保持する
-  const clampedX = Math.max(-1.2, Math.min(1.2, centerX));
+  const clampedX = Math.max(-1.8, Math.min(1.8, centerX));
   towerSweep.queue = [{ x: clampedX, z: centerZ }];
 
   if (towerSweep.phase === 'IDLE') {
-    towerSweep.phase = 'RETRACT';
-    towerSweep.timer = 0;
-    sfx.slotWin(false);
-    slotStatusEl.textContent = '🏰 タワー準備：プッシャー全格納中...';
-    createFloatingPopup('⚠️ タワー出現準備：盤面クリア開始!!', window.innerWidth * 0.5, window.innerHeight * 0.42, '#fde047');
+    startNextTowerHole();
   }
 }
 
-// 盤面クリア完了後に実際にコインタワーをテーブル面(BED_TOP_Y)から建設する関数
+// 空いた穴の位置からコインタワーをテーブル面(BED_TOP_Y)に建設する関数
 // （中央に明確な空洞を持つ中空円筒構造：円周(半径0.95)に沿ってメダルをうろこ状に重ねながら螺旋状に巻き上げるバベルタワー）
-function buildTowerStructure(centerX = 0, centerZ = 2.6) {
+function buildTowerStructure(centerX = 0, centerZ = 2.8, initialLiftOffset = 0) {
   const turns = 20; // 螺旋20周分（高くそびえ立つ中空バベルタワー）
   const coinsPerTurn = 9; // 1周あたり9枚のメダルが円周上で重なり合いながら1段分上昇
-  const spiralRadius = 0.95; // メダル半径(0.55)より大きい円周半径にすることで、中央に直径約0.80の明確な空洞を設ける
+  const spiralRadius = TOWER_SPIRAL_RADIUS; // メダル半径(0.55)より大きい円周半径にすることで、中央に直径約0.80の明確な空洞を設ける
   const totalCoins = turns * coinsPerTurn;
 
   for (let idx = 0; idx < totalCoins; idx++) {
     const turnProgress = idx / coinsPerTurn;
-    const y = BED_TOP_Y + COIN_HEIGHT / 2 + turnProgress * COIN_HEIGHT;
+    const restY = BED_TOP_Y + COIN_HEIGHT / 2 + turnProgress * COIN_HEIGHT;
+    const spawnY = restY + initialLiftOffset;
     // 1周ごとにわずかに位相をずらすことで、バベル実機特有の「螺旋の筋（らせん模様）」が側面に浮かび上がる
     const angle = turnProgress * Math.PI * 2 + Math.floor(turnProgress) * 0.16;
 
@@ -1285,13 +1352,13 @@ function buildTowerStructure(centerX = 0, centerZ = 2.6) {
 
     spawnCoin({
       x: centerX + Math.cos(angle) * spiralRadius,
-      y,
+      y: spawnY,
       z: centerZ + Math.sin(angle) * spiralRadius,
       type: 'coin',
       customValue: getBaseCoinValue() * 3,
       exactPos: true,
       inTower: true,
-      towerInitY: y,
+      towerInitY: restY,
       towerBaseLayer: idx < coinsPerTurn,
       towerGradX,
       towerGradZ
@@ -1447,7 +1514,7 @@ function resolveSlotOutcome(outcome) {
     spawnCoin({ x: (Math.random() - 0.5) * 4, y: 2.8, z: -1.1, type: 'orb' });
   } else if (outcome === 'TOW') {
     slotStatusEl.textContent = '🏰 メダルタワー建設当選!!';
-    spawnCoinTower((Math.random() - 0.5) * 3.5, 2.6);
+    spawnCoinTower((Math.random() - 0.5) * 3.5, 2.8);
   } else if (outcome === 'ING') {
     sfx.slotWin(false);
     slotStatusEl.textContent = '💎 エメラルド×2 降臨!!';
@@ -1601,7 +1668,7 @@ function applyRoulettePrize(prize) {
     spawnFountain(20);
   } else if (prize.type === 'TOWER') {
     rouletteResultEl.textContent = `🏰 巨大メダルタワー降臨!!`;
-    spawnCoinTower(0, 2.6);
+    spawnCoinTower(0, 2.8);
   } else if (prize.type === 'FEVER') {
     const dur = 25 + state.vipUpgrades.feverDuration * 4;
     feverTimeRemaining += dur;
@@ -1750,7 +1817,7 @@ document.getElementById('skill-magnet').addEventListener('click', () => {
 document.getElementById('skill-tower').addEventListener('click', () => {
   if (skillCooldowns.tower.remain > 0) return;
   skillCooldowns.tower.remain = skillCooldowns.tower.max;
-  spawnCoinTower((Math.random() - 0.5) * 3.0, 2.3);
+  spawnCoinTower((Math.random() - 0.5) * 3.0, 2.8);
 });
 
 // ============================================================================
@@ -2468,24 +2535,33 @@ function updatePinboardCoin(obj, subDt) {
 
 // 2) 単体オブジェクトの壁・プッシャー前面・サイドガード境界クランプ
 function clampHorizontalBoundaries(obj, pusherFrontZ, pusherVz) {
+  if (obj.inHoleDrop) return;
   const pos = obj.body.position;
   const vel = obj.body.velocity;
   const r = obj.radius;
 
-  const isFullSweep = towerSweep.phase === 'FULL_PUSH' || towerSweep.phase === 'WAIT_PUSH';
-
-  // タワー準備の全押し出し(FULL_PUSH)中は、盤面上の全物体をプッシャー前面で確実に前へ一掃する
-  if (isFullSweep && pos.y >= -0.35 && pos.y < 3.5) {
-    if (pos.z - r < pusherFrontZ) {
-      pos.z = pusherFrontZ + r + 0.004;
-      const pushV = Math.max(1.5, pusherVz);
-      if (vel.z < pushV) vel.z = pushV;
-      obj.pushed = true;
+  // タワー出現ハッチ開放中〜タワーせり出し中は、周囲の下段コインが穴の中へ滑り込まないようハッチ外周で保持
+  if (
+    towerSweep.phase !== 'IDLE' &&
+    !obj.inTower &&
+    pos.y >= -0.35 &&
+    pos.y < PUSHER_TOP_Y - 0.02
+  ) {
+    const dxH = pos.x - towerSweep.targetX;
+    const dzH = pos.z - towerSweep.targetZ;
+    const distH = Math.hypot(dxH, dzH);
+    const minRimDist = TOWER_HOLE_RADIUS + r * 0.85;
+    if (distH < minRimDist && distH > 0.0001) {
+      const ux = dxH / distH;
+      const uz = dzH / distH;
+      pos.x = towerSweep.targetX + ux * minRimDist;
+      pos.z = towerSweep.targetZ + uz * minRimDist;
+      const vn = vel.x * ux + vel.z * uz;
+      if (vn < 0) {
+        vel.x -= vn * ux;
+        vel.z -= vn * uz;
+      }
     }
-    const maxSweepX = TABLE_HALF_W - r;
-    if (pos.x > maxSweepX) pos.x = maxSweepX;
-    else if (pos.x < -maxSweepX) pos.x = -maxSweepX;
-    return;
   }
 
   // 上段プッシャー上の背面スクレーパー壁クランプ（プッシャー後退時にせき止めて前へ押し出す）
@@ -2557,6 +2633,22 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
       } else {
         updatePinboardCoin(obj, subDt);
         pinboardObjects.push(obj);
+        continue;
+      }
+    }
+
+    // タワー出現ハッチ開放中(OPEN_HOLE)に穴エリア内にある下段コインを穴の中へ吸い込んで落下させる
+    if (towerSweep.phase === 'OPEN_HOLE' && pos.y < PUSHER_TOP_Y - 0.05) {
+      const distH = Math.hypot(pos.x - towerSweep.targetX, pos.z - towerSweep.targetZ);
+      if (obj.inHoleDrop || distH < TOWER_HOLE_RADIUS + obj.radius * 0.85) {
+        obj.inHoleDrop = true;
+        obj.inTower = false;
+        obj.grounded = false;
+        pos.x += (towerSweep.targetX - pos.x) * 7.5 * subDt;
+        pos.z += (towerSweep.targetZ - pos.z) * 7.5 * subDt;
+        vel.x *= 0.5;
+        vel.z *= 0.5;
+        vel.y = Math.min(vel.y - 42.0 * subDt, -6.5);
         continue;
       }
     }
@@ -2647,7 +2739,7 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
   let towerBaseTotal = 0;
   for (let i = 0; i < m; i++) {
     const o = deckObjects[i];
-    if (o.inTower && o.body.position.y <= BED_TOP_Y + COIN_HEIGHT * 1.8) {
+    if (o.inTower && o.towerInitY <= BED_TOP_Y + COIN_HEIGHT * 1.8) {
       towerCenterX += o.body.position.x;
       towerCenterZ += o.body.position.z;
       towerBaseTotal++;
@@ -2661,11 +2753,13 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
   for (let iter = 0; iter < 4; iter++) {
     for (let i = 0; i < m; i++) {
       const A = deckObjects[i];
+      if (A.inHoleDrop) continue;
       const pa = A.body.position;
       const va = A.body.velocity;
 
       for (let j = i + 1; j < m; j++) {
         const B = deckObjects[j];
+        if (B.inHoleDrop) continue;
         const pb = B.body.position;
 
         const maxBoundR = (A.type === 'ingot' ? 0.82 : A.radius) + (B.type === 'ingot' ? 0.82 : B.radius);
@@ -2984,7 +3078,7 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
   let towerMaxDz = 0;
   for (let i = 0; i < m; i++) {
     const o = deckObjects[i];
-    if (o.inTower && o.pushed && o.stepDz > 0.0002 && o.body.position.y <= BED_TOP_Y + COIN_HEIGHT * 2.2) {
+    if (o.inTower && o.pushed && o.stepDz > 0.0002 && o.towerInitY <= BED_TOP_Y + COIN_HEIGHT * 2.2) {
       towerPushedCount++;
       if (o.directPusher) towerDirectPusherCount++;
       towerSumDx += o.stepDx;
@@ -3007,7 +3101,7 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
         : (towerSumDz / effectiveBase) * heavyScale;
     for (let i = 0; i < m; i++) {
       const o = deckObjects[i];
-      if (o.inTower && o.body.position.y <= BED_TOP_Y + COIN_HEIGHT * 1.65) {
+      if (o.inTower && o.towerInitY <= BED_TOP_Y + COIN_HEIGHT * 1.65) {
         o.pushed = true;
         const ddx = baseDx - o.stepDx;
         const ddz = baseDz - o.stepDz;
@@ -3061,7 +3155,10 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
   }
 
   // ステップC: 3D多点接触面・剛体傾きソルバー（底面高さ順で下層から上層へ厳密に計算）
-  deckObjects.sort((a, b) => (a.body.position.y - a.halfH) - (b.body.position.y - b.halfH));
+  deckObjects.sort((a, b) => {
+    if (a.inTower && b.inTower) return a.towerInitY - b.towerInitY;
+    return (a.body.position.y - a.halfH) - (b.body.position.y - b.halfH);
+  });
 
   for (let i = 0; i < m; i++) {
     const obj = deckObjects[i];
@@ -3087,8 +3184,9 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
 
     const overLower =
       !overUpper &&
+      !A.inHoleDrop &&
       pa.z <= FRONT_EDGE_Z &&
-      pa.y >= -0.25 &&
+      pa.y >= (A.inTower && towerSweep.phase === 'RISE_TOWER' ? -3.0 : -0.25) &&
       Math.abs(pa.x) <= TABLE_HALF_W;
 
     let deckY = -999;
@@ -3116,6 +3214,14 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
       const distXZ = Math.hypot(dx, dz);
       if (distXZ >= sumR) continue;
 
+      if (A.inTower && B.inTower) {
+        const dyRest = A.towerInitY - B.towerInitY;
+        if (dyRest >= COIN_HEIGHT * 0.55 && dyRest <= COIN_HEIGHT * 1.45) {
+          lowers.push(B);
+        }
+        continue;
+      }
+
       const topB = pb.y + B.halfH;
       const minHalfH = Math.min(h, B.halfH);
       // Aの底面(botA)がBの上面付近より下にある場合（＝横並びで側面同士が接している場合）は下層サポートに含めない！
@@ -3141,7 +3247,8 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
     if (deckY > -100 && A.inTower) {
       // 中空バベル式螺旋タワーの専用サポート計算（初期設計高さオフセットを厳密保持し、重力積分による自動沈み込み・短縮を100%防止）
       if (A.towerBaseLayer) {
-        supportY = deckY + (A.towerInitY - BED_TOP_Y);
+        const lift = towerSweep.phase === 'RISE_TOWER' ? towerSweep.liftOffset : 0;
+        supportY = deckY + (A.towerInitY - BED_TOP_Y) + lift;
         targetGradX = A.towerGradX || 0;
         targetGradZ = A.towerGradZ || 0;
       } else {
@@ -3475,7 +3582,10 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
       }
     }
 
-    if (supportY > -100 && pa.y <= supportY + 0.05) {
+    if (
+      (A.inTower && supportY > -100) ||
+      (supportY > -100 && pa.y <= supportY + 0.05)
+    ) {
       // 落下着地時に傾斜面へ当たった場合、垂直落下速度の一部を斜面下方向の滑り速度へ自然に変換
       if (va.y < -1.2 && (Math.abs(targetGradX) > 0.08 || Math.abs(targetGradZ) > 0.08)) {
         const deflect = Math.min(1.6, Math.abs(va.y) * 0.22);
@@ -3506,7 +3616,8 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
         // 既に自身がStep A/Bで移動した分との差分を加算することで、何十層積まれたタワーでも100%等速で一体追従させる
         const carryRate = A.type === 'orb' ? 0.88 : 1.0;
         const carryDx = (avgStepDx - A.stepDx) * carryRate;
-        const carryDz = (avgStepDz - A.stepDz) * carryRate;
+        let carryDz = (avgStepDz - A.stepDz) * carryRate;
+        if (A.pushed && carryDz < 0) carryDz = 0;
         if (Math.abs(carryDx) > 0.00015 || Math.abs(carryDz) > 0.00015) {
           pa.x += carryDx;
           pa.z += carryDz;
@@ -3631,16 +3742,13 @@ function animate(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 
-  // タワー出現用の盤面クリアシーケンス中は自動投入等を一時停止
-  const isSweepingForTower = towerSweep.phase !== 'IDLE';
-
   // 14.1 長押し連続投入 & オートドロッパー
-  if (isPointerDown && !isSweepingForTower) {
+  if (isPointerDown) {
     tryDropPlayerCoin(pointerWorldX, false);
   }
 
   const autoInterval = getAutoDropIntervalMs();
-  if (Number.isFinite(autoInterval) && !isSweepingForTower) {
+  if (Number.isFinite(autoInterval)) {
     autoDropAccum += dt * 1000;
     if (autoDropAccum >= autoInterval) {
       autoDropAccum = 0;
@@ -3657,18 +3765,16 @@ function animate(now) {
     feverLight.intensity = 6 + Math.sin(now * 0.02) * 3;
 
     // FEVER中は空から自動的にコインが降り注ぐ！
-    if (!isSweepingForTower) {
-      feverRainAccum += dt;
-      if (feverRainAccum >= 0.16) {
-        feverRainAccum = 0;
-        spawnCoin({
-          x: (Math.random() - 0.5) * 9.5,
-          y: 8.2,
-          z: -2.95,
-          type: 'coin',
-          standUp: true
-        });
-      }
+    feverRainAccum += dt;
+    if (feverRainAccum >= 0.16) {
+      feverRainAccum = 0;
+      spawnCoin({
+        x: (Math.random() - 0.5) * 9.5,
+        y: 8.2,
+        z: -2.95,
+        type: 'coin',
+        standUp: true
+      });
     }
     if (feverTimeRemaining <= 0) {
       feverBanner.classList.add('hidden');
@@ -3695,7 +3801,7 @@ function animate(now) {
     }
   }
 
-  // 14.4 120Hz 固定サブステップによる物理演算＆プッシャー移動（通常往復 or タワー出現用盤面クリア）
+  // 14.4 120Hz 固定サブステップによる物理演算＆プッシャー移動＆タワー出現ハッチ制御
   const speedMult = (1 + (state.upgrades.pusherSpeed - 1) * 0.15) * (feverTimeRemaining > 0 ? 1.85 : 1.0);
   const strokeHalf = 1.10 + (state.upgrades.pusherStroke - 1) * 0.06;
   const omega = 1.65 * speedMult;
@@ -3706,69 +3812,61 @@ function animate(now) {
   while (physicsAccum >= FIXED_DT) {
     physicsAccum -= FIXED_DT;
 
-    let targetZ = pusherBody.position.z;
+    pusherPhase += omega * FIXED_DT;
+    const targetZ = PUSHER_BASE_Z + Math.sin(pusherPhase) * strokeHalf;
 
-    if (towerSweep.phase === 'IDLE') {
-      pusherPhase += omega * FIXED_DT;
-      targetZ = PUSHER_BASE_Z + Math.sin(pusherPhase) * strokeHalf;
-    } else if (towerSweep.phase === 'RETRACT') {
-      // ① プッシャーが露出していない状態 (SCRAPER_FRONT_Z の奥) まで完全に下げる
-      const retractTargetZ = (SCRAPER_FRONT_Z - 0.08) - PUSHER_DEPTH / 2;
-      targetZ = Math.max(retractTargetZ, pusherBody.position.z - 4.8 * FIXED_DT);
-      if (targetZ <= retractTargetZ + 0.001) {
-        targetZ = retractTargetZ;
-        towerSweep.phase = 'WAIT_RETRACT';
-        towerSweep.timer = 0.30;
-      }
-    } else if (towerSweep.phase === 'WAIT_RETRACT') {
-      // 上段のコインがすべて下段へ落ち切るまで少し待機
+    // タワー出現ハッチの開閉＆コインタワーせり出しシーケンス
+    if (towerSweep.phase === 'OPEN_HOLE') {
       towerSweep.timer -= FIXED_DT;
+      towerSweep.holeScale = Math.min(1.0, towerSweep.holeScale + FIXED_DT * 5.5);
+      towerHoleGroup.scale.set(towerSweep.holeScale, 1, towerSweep.holeScale);
+
       if (towerSweep.timer <= 0) {
-        towerSweep.phase = 'FULL_PUSH';
-        sfx.shake();
-        slotStatusEl.textContent = '🌊 プッシャー全開放！盤面一掃スイープ中!!';
-        createFloatingPopup('🌊 プッシャー全開放！盤面全押し出し!!', window.innerWidth * 0.5, window.innerHeight * 0.42, '#38bdf8');
-      }
-    } else if (towerSweep.phase === 'FULL_PUSH') {
-      // ② プッシャーを最前面エッジまで出し切ることで盤面のコインをすべて押し出してクリアする
-      const pushTargetZ = (FRONT_EDGE_Z + 0.35) - PUSHER_DEPTH / 2;
-      targetZ = Math.min(pushTargetZ, pusherBody.position.z + 5.6 * FIXED_DT);
-      if (targetZ >= pushTargetZ - 0.001) {
-        targetZ = pushTargetZ;
-        towerSweep.phase = 'WAIT_PUSH';
-        towerSweep.timer = 0.25;
-      }
-    } else if (towerSweep.phase === 'WAIT_PUSH') {
-      // 押し出されたコインがすべて落下するまで少し待機
-      towerSweep.timer -= FIXED_DT;
-      if (towerSweep.timer <= 0) {
-        // 万が一盤面に残っているオブジェクトがあればすべて獲得処理して盤面を完全クリア
+        // 穴エリアに残っている下段オブジェクトを確実に消去してからタワーをせり出させる
         for (let i = activeObjects.length - 1; i >= 0; i--) {
           const o = activeObjects[i];
-          recordEarning(o.value);
-          removeObjectAt(i);
+          if (o.inPinboard || o.body.position.y >= PUSHER_TOP_Y - 0.05) continue;
+          const distH = Math.hypot(
+            o.body.position.x - towerSweep.targetX,
+            o.body.position.z - towerSweep.targetZ
+          );
+          if (o.inHoleDrop || distH < TOWER_HOLE_RADIUS + o.radius * 0.85) {
+            removeObjectAt(i);
+          }
         }
-        towerSweep.phase = 'RETURN';
-        slotStatusEl.textContent = '🏰 クリア完了！コインタワー建設中...';
+        towerSweep.liftOffset = -1.90;
+        buildTowerStructure(towerSweep.targetX, towerSweep.targetZ, towerSweep.liftOffset);
+        towerSweep.phase = 'RISE_TOWER';
+        towerSweep.timer = 0.50;
+        slotStatusEl.textContent = '🏰 ハッチからコインタワー出現中...';
       }
-    } else if (towerSweep.phase === 'RETURN') {
-      // ③ プッシャーを通常基準位置へ戻し、クリアされた盤面にタワーを出現させる
-      targetZ = Math.max(PUSHER_BASE_Z, pusherBody.position.z - 7.0 * FIXED_DT);
-      if (targetZ <= PUSHER_BASE_Z + 0.001) {
-        targetZ = PUSHER_BASE_Z;
-        pusherPhase = 0;
-        towerSweep.phase = 'IDLE';
-
-        const towerTarget = towerSweep.queue.shift();
-        towerSweep.queue.length = 0;
-        // クリアされた盤面の上にコインタワーを1基のみ建設（周囲の平置きコインや2基同時出現はさせない）
-        if (towerTarget) {
-          buildTowerStructure(towerTarget.x, towerTarget.z);
+    } else if (towerSweep.phase === 'RISE_TOWER') {
+      const prevLift = towerSweep.liftOffset;
+      towerSweep.timer -= FIXED_DT;
+      const progress = 1 - Math.max(0, towerSweep.timer / 0.50);
+      const ease = 1 - Math.pow(1 - progress, 3);
+      towerSweep.liftOffset = towerSweep.timer <= 0 ? 0 : -1.90 * (1 - ease);
+      const deltaLift = towerSweep.liftOffset - prevLift;
+      if (deltaLift !== 0) {
+        for (let i = 0; i < activeObjects.length; i++) {
+          const o = activeObjects[i];
+          if (o.inTower) {
+            o.body.position.y += deltaLift;
+            o.body.velocity.y = 0;
+          }
         }
+      }
 
+      if (towerSweep.timer <= 0) {
         sfx.slotWin(true);
         slotStatusEl.textContent = '🏰 巨大メダルタワー出現完了!!';
         createFloatingPopup('🏰 巨大メダルタワー降臨!!', window.innerWidth * 0.5, window.innerHeight * 0.40, '#fde047');
+        if (towerSweep.queue.length > 0) {
+          startNextTowerHole();
+        } else {
+          towerSweep.phase = 'IDLE';
+          towerHoleGroup.visible = false;
+        }
       }
     }
 
@@ -3830,8 +3928,14 @@ function animate(now) {
       createFloatingPopup('🎯 SLOT IN!!', scr.x, scr.y, '#00ffcc');
     }
 
-    // 落下判定
-    if (pos.y < -1.1) {
+    // タワー出現ハッチの穴へ落下したコインは穴の内部で消去する
+    if (obj.inHoleDrop && pos.y < -0.35) {
+      removeObjectAt(i);
+      continue;
+    }
+
+    // 落下判定（せり出し中のタワー下部メダルは除外）
+    if (pos.y < -1.1 && !(obj.inTower && towerSweep.phase === 'RISE_TOWER')) {
       // 手前のエッジ (Z > FRONT_EDGE_Z - 0.3 && |X| <= TABLE_WIDTH / 2 + 0.5) から落ちた場合は獲得！
       const isFrontWin = pos.z >= FRONT_EDGE_Z - 0.35 && Math.abs(pos.x) <= TABLE_WIDTH / 2 + 0.55;
 
