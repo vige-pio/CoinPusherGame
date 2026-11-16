@@ -85,17 +85,20 @@
       </div>
     </div>
 
-    <!-- Active Skills -->
-    <div class="panel-card skill-card">
-      <div class="card-header">⚡ アクティブギミック (スキル)</div>
-      <div class="skill-list">
+    <!-- Active Skills (Accordion: Collapsed by Default) -->
+    <div class="panel-card skill-card collapsed" id="skill-card">
+      <button type="button" class="card-header skill-accordion-header" id="skill-accordion-toggle">
+        <span>⚡ アクティブギミック</span>
+        <span class="skill-acc-badge" id="skill-acc-badge">▼ 開く</span>
+      </button>
+      <div class="skill-list" id="skill-list">
         <button class="skill-btn" id="skill-shake">
           <div class="skill-icon">💥</div>
           <div class="skill-info">
             <div class="skill-name">台シェイク (ドン！)</div>
             <div class="skill-desc">台を揺らして手前にコインを押し出す</div>
           </div>
-          <div class="skill-cd" id="cd-shake">READY</div>
+          <div class="skill-cd" id="cd-shake">50 🪙</div>
         </button>
 
         <button class="skill-btn" id="skill-magnet">
@@ -104,16 +107,16 @@
             <div class="skill-name">グラビティ引寄せ</div>
             <div class="skill-desc">フィールド上の全物体を手前に吸引</div>
           </div>
-          <div class="skill-cd" id="cd-magnet">READY</div>
+          <div class="skill-cd" id="cd-magnet">150 🪙</div>
         </button>
 
         <button class="skill-btn" id="skill-tower">
           <div class="skill-icon">🏰</div>
           <div class="skill-info">
             <div class="skill-name">メダルタワー召喚</div>
-            <div class="skill-desc">上段に高倍率メダルタワーを建設</div>
+            <div class="skill-desc">下段に高倍率メダルタワーを建設</div>
           </div>
-          <div class="skill-cd" id="cd-tower">READY</div>
+          <div class="skill-cd" id="cd-tower">500 🪙</div>
         </button>
       </div>
     </div>
@@ -129,6 +132,24 @@
         </div>
       </div>
     </div>
+
+    <!-- Bottom-Left Prestige Card (Always Accessible) -->
+    <div class="panel-card prestige-left-card">
+      <div class="card-header">
+        <span>👑 カジノ転生</span>
+        <span class="vip-gain-badge" id="pres-gain">+0 VIP</span>
+      </div>
+      <div class="prestige-calc">
+        <div class="pres-row">
+          <span>獲得メダル価値:</span>
+          <b id="pres-lifetime">0 / 10.0K</b>
+        </div>
+        <div class="pres-progress-track">
+          <div class="pres-progress-fill" id="pres-progress-fill"></div>
+        </div>
+      </div>
+      <button id="btn-prestige" class="prestige-btn" disabled>獲得 10,000 以上で転生可能</button>
+    </div>
   </aside>
 
   <!-- Right Panel: Inflation Upgrade Shop & Prestige -->
@@ -136,7 +157,7 @@
     <div class="tabs">
       <button class="tab-btn active" data-tab="tab-upgrades">🛠️ 強化ショップ</button>
       <button class="tab-btn" data-tab="tab-gimmicks">🎪 ギミック解放</button>
-      <button class="tab-btn" data-tab="tab-prestige">👑 転生 (VIP)</button>
+      <button class="tab-btn" data-tab="tab-prestige">👑 VIP強化</button>
     </div>
 
     <!-- Tab 1: Core Inflation Upgrades -->
@@ -149,18 +170,11 @@
       <div class="upgrade-list" id="upgrade-list-gimmicks"></div>
     </div>
 
-    <!-- Tab 3: Prestige / Rebirth -->
+    <!-- Tab 3: VIP Permanent Upgrades -->
     <div class="tab-content" id="tab-prestige">
       <div class="prestige-box">
-        <h3>👑 カジノ転生 (プレステージ)</h3>
-        <p>現在のコインと強化をリセットし、1回の転生につき<b>1 VIPチップ</b>を獲得します（各永続強化は1 VIPでLv+1）。</p>
-        <div class="prestige-calc">
-          <div>今回の獲得メダル価値: <b id="pres-lifetime">0 / 8.00K</b></div>
-          <div>転生で獲得できるVIPチップ: <b id="pres-gain" class="highlight">+0</b></div>
-        </div>
-        <button id="btn-prestige" class="prestige-btn" disabled>獲得 8,000 以上で転生可能</button>
-        <hr />
-        <h4>VIPチップ永続強化</h4>
+        <h4>👑 VIPチップ永続強化</h4>
+        <p style="margin-bottom: 8px;">左下の「カジノ転生」で獲得した<b>VIPチップ</b>を消費して、転生後も消えない強力な永続ボーナスを解放します。</p>
         <div class="upgrade-list" id="upgrade-list-vip"></div>
       </div>
     </div>
@@ -168,7 +182,60 @@
 
   <!-- Bottom Instruction Bar -->
   <div id="bottom-bar">
-    <span>💡 <b>操作方法:</b> 画面上部のピンボード付近をクリック（または長押し/スペースキー）でコイン投入！ 手前のエッジから落とすと獲得！</span>
+    <span>💡 <b>操作方法:</b> 左クリック（長押し/スペース）でコイン投入 ｜ <b>右クリックドラッグ</b>で視点変更 ｜ <b>ホイール</b>で拡大縮小</span>
+  </div>
+
+  <!-- Prestige Confirmation Modal Dialog -->
+  <div id="prestige-modal-overlay" class="hidden">
+    <div class="prestige-modal">
+      <h2>👑 カジノ転生（プレステージ）の確認</h2>
+      <p class="prestige-modal-lead">現在の進行状況をリセットして、より高倍率な状態で新しくカジノを再スタートしますか？</p>
+      <div class="prestige-modal-details">
+        <div class="pm-section pm-reset">
+          <div class="pm-title">🔄 リセットされる内容</div>
+          <ul>
+            <li>現在の所持メダル・盤面上のメダル</li>
+            <li>今回の累計獲得メダル価値カウント</li>
+            <li>通常ショップの「強化ショップ」「ギミック解放」レベル</li>
+          </ul>
+        </div>
+        <div class="pm-section pm-keep">
+          <div class="pm-title">✨ 獲得・引き継がれる特典</div>
+          <ul>
+            <li>報酬として <b class="pm-highlight">+1 VIPチップ</b> を獲得（<span id="pm-vip-after">0 → 1</span>）</li>
+            <li>VIPチップ所持ボーナスにより全メダル価値が <b class="pm-highlight">永続 +25%</b> 加算</li>
+            <li>「👑 VIP強化」で解放した永続アップグレード・メダルランクは全て維持</li>
+            <li>転生後の初期所持メダル: <b id="pm-start-coins" class="pm-highlight">120 枚</b></li>
+          </ul>
+        </div>
+      </div>
+      <div class="prestige-modal-actions">
+        <button type="button" id="btn-prestige-cancel" class="pm-btn pm-btn-cancel">キャンセル</button>
+        <button type="button" id="btn-prestige-confirm" class="pm-btn pm-btn-ok">OK（転生する）</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Save Data Reset Confirmation Modal Dialog -->
+  <div id="reset-modal-overlay" class="hidden">
+    <div class="prestige-modal reset-modal">
+      <h2>🗑️ セーブデータ初期化（リセット）の確認</h2>
+      <p class="prestige-modal-lead">すべてのセーブデータを完全に消去して、ゲームを最初からやり直しますか？</p>
+      <div class="prestige-modal-details">
+        <div class="pm-section pm-reset">
+          <div class="pm-title">⚠️ 完全に消去される内容（元に戻せません）</div>
+          <ul>
+            <li>現在の所持メダル・累計獲得メダル・ジャックポット蓄積</li>
+            <li>通常ショップの「強化ショップ」「ギミック解放」の全レベル</li>
+            <li>獲得済みの <b class="pm-highlight">VIPチップ</b> および「👑 VIP強化」の全永続強化・メダルランク</li>
+          </ul>
+        </div>
+      </div>
+      <div class="prestige-modal-actions">
+        <button type="button" id="btn-reset-cancel" class="pm-btn pm-btn-cancel">キャンセル</button>
+        <button type="button" id="btn-reset-confirm" class="pm-btn pm-btn-danger">OK（初期化する）</button>
+      </div>
+    </div>
   </div>
 
   <!-- Jackpot Roulette Modal Overlay -->
@@ -552,10 +619,46 @@ const CAMERA_PRESETS = [
 ];
 let currentCamPreset = 0;
 
+// カメラの自由回転（右クリックドラッグ）＆ズーム（ホイール）状態管理
+const camLookTarget = new THREE.Vector3();
+const camEffectiveLook = new THREE.Vector3();
+const camBasePos = new THREE.Vector3();
+let camDistance = 20.0;
+let camAzimuth = 0.0;
+let camElevation = 0.55;
+let camPresetElevation = 0.55;
+
+function updateCameraTransform() {
+  const cosElev = Math.cos(camElevation);
+  const sinElev = Math.sin(camElevation);
+
+  // ローアングル（見上げ視点）にした際は注視点Yも自然に持ち上げ、上部マーキーや背景アーチも見渡せるようにする
+  const lookUpBoost = Math.max(0, (camPresetElevation - camElevation) * 4.2);
+  camEffectiveLook.set(
+    camLookTarget.x,
+    camLookTarget.y + lookUpBoost,
+    camLookTarget.z
+  );
+
+  camBasePos.set(
+    camEffectiveLook.x + camDistance * cosElev * Math.sin(camAzimuth),
+    Math.max(-5.2, camEffectiveLook.y + camDistance * sinElev),
+    camEffectiveLook.z + camDistance * cosElev * Math.cos(camAzimuth)
+  );
+
+  camera.position.copy(camBasePos);
+  camera.lookAt(camEffectiveLook);
+}
+
 function applyCameraPreset(idx) {
   const preset = CAMERA_PRESETS[idx];
-  camera.position.copy(preset.pos);
-  camera.lookAt(preset.look);
+  camLookTarget.copy(preset.look);
+  const offset = preset.pos.clone().sub(preset.look);
+  camDistance = offset.length();
+  camElevation = Math.asin(THREE.MathUtils.clamp(offset.y / camDistance, -0.99, 0.99));
+  camPresetElevation = camElevation;
+  camAzimuth = Math.atan2(offset.x, offset.z);
+  updateCameraTransform();
 }
 applyCameraPreset(0);
 
@@ -891,6 +994,271 @@ let chackerVx = 0;
 function getChackerRadius() {
   return CHACKER_BASE_RADIUS * (1 + (state.upgrades.chackerWidth - 1) * 0.14);
 }
+
+// 6.8 背景＆筐体外装ネオン装飾 (軽量・低負荷設計：影計算なし・共有マテリアル・最小ドローコール)
+const bgDecorGroup = new THREE.Group();
+scene.add(bgDecorGroup);
+
+// (A) 筐体上部ネオンマーキー（アーケード看板ヘッダー）
+function createMarqueeTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d');
+
+  const grad = ctx.createLinearGradient(0, 0, 1024, 0);
+  grad.addColorStop(0, '#090d24');
+  grad.addColorStop(0.5, '#1e1040');
+  grad.addColorStop(1, '#090d24');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1024, 192);
+
+  // ネオン外枠ライン
+  ctx.strokeStyle = '#00f2fe';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(12, 12, 1000, 168);
+  ctx.strokeStyle = '#ff007f';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(24, 24, 976, 144);
+
+  // タイトルロゴ文字
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = '#ffaa00';
+  ctx.shadowBlur = 18;
+  ctx.fillStyle = '#fde047';
+  ctx.font = '900 58px "Segoe UI", sans-serif';
+  ctx.fillText('★ HYPER COIN PUSHER 3D ★', 512, 78);
+
+  ctx.shadowColor = '#00ffcc';
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = '#67e8f9';
+  ctx.font = '800 30px "Segoe UI", sans-serif';
+  ctx.fillText('INFINITE JACKPOT CASINO ARCADE', 512, 138);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+const marqueeBox = new THREE.Mesh(
+  new THREE.BoxGeometry(TABLE_WIDTH + 1.2, 1.85, 0.9),
+  new THREE.MeshBasicMaterial({ color: 0x111827 })
+);
+marqueeBox.position.set(0, 10.15, -3.65);
+bgDecorGroup.add(marqueeBox);
+
+const marqueeFace = new THREE.Mesh(
+  new THREE.PlaneGeometry(TABLE_WIDTH + 0.9, 1.65),
+  new THREE.MeshBasicMaterial({ map: createMarqueeTexture() })
+);
+marqueeFace.position.set(0, 10.15, -3.19);
+bgDecorGroup.add(marqueeFace);
+
+// (B) 筐体サイドのネオンピラー＆下部台座（ペデスタル）
+const neonCyanMat = new THREE.MeshBasicMaterial({ color: 0x00f2fe });
+const neonPinkMat = new THREE.MeshBasicMaterial({ color: 0xff2a85 });
+const neonGoldMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+const darkFrameMat = new THREE.MeshBasicMaterial({ color: 0x0b0f1d });
+
+// 下部ペデスタル（テーブル下の筐体ベース）
+const pedestalMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(TABLE_WIDTH + 0.8, 5.0, bedDepth + 1.0),
+  darkFrameMat
+);
+pedestalMesh.position.set(0, -3.55, bedCenterZ);
+bgDecorGroup.add(pedestalMesh);
+
+// 手前下部の獲得コイントレイ風ネオンバンパー（落下判定Y=-1.1より下方に配置し物理干渉ゼロ）
+const frontTrayGlow = new THREE.Mesh(
+  new THREE.BoxGeometry(TABLE_WIDTH + 0.6, 0.14, 0.18),
+  neonCyanMat
+);
+frontTrayGlow.position.set(0, -1.55, FRONT_EDGE_Z + 0.35);
+bgDecorGroup.add(frontTrayGlow);
+
+// 筐体左右の縦ネオンチューブ
+const sideTubeGeo = new THREE.BoxGeometry(0.18, 9.2, 0.18);
+[-1, 1].forEach((dir) => {
+  const tube = new THREE.Mesh(sideTubeGeo, dir < 0 ? neonPinkMat : neonCyanMat);
+  tube.position.set(dir * (TABLE_HALF_W + 0.82), 4.7, -3.25);
+  bgDecorGroup.add(tube);
+
+  const frontLegTube = new THREE.Mesh(new THREE.BoxGeometry(0.16, 5.0, 0.16), neonGoldMat);
+  frontLegTube.position.set(dir * (TABLE_HALF_W + 0.32), -3.5, FRONT_EDGE_Z + 0.25);
+  bgDecorGroup.add(frontLegTube);
+});
+
+// (C) サイバーアーケード床面グリッド（単一Plane＋リピートテクスチャで1ドローコール）
+function createFloorGridTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#060914';
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = 'rgba(0, 212, 255, 0.26)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = 'rgba(168, 85, 247, 0.14)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(128, 0);
+  ctx.lineTo(128, 256);
+  ctx.moveTo(0, 128);
+  ctx.lineTo(256, 128);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(36, 36);
+  return tex;
+}
+
+const arcadeFloorMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(120, 120),
+  new THREE.MeshBasicMaterial({ map: createFloorGridTexture() })
+);
+arcadeFloorMesh.rotation.x = -Math.PI / 2;
+arcadeFloorMesh.position.set(0, -6.0, -4.0);
+bgDecorGroup.add(arcadeFloorMesh);
+
+// 床面上の大型ネオンサークル（筐体を囲むステージリング）
+const floorRing1 = new THREE.Mesh(
+  new THREE.RingGeometry(10.5, 10.9, 48),
+  new THREE.MeshBasicMaterial({ color: 0x00f2fe, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+);
+floorRing1.rotation.x = -Math.PI / 2;
+floorRing1.position.set(0, -5.95, 0.2);
+bgDecorGroup.add(floorRing1);
+
+const floorRing2 = new THREE.Mesh(
+  new THREE.RingGeometry(14.2, 14.5, 48),
+  new THREE.MeshBasicMaterial({ color: 0xff007f, side: THREE.DoubleSide, transparent: true, opacity: 0.35 })
+);
+floorRing2.rotation.x = -Math.PI / 2;
+floorRing2.position.set(0, -5.95, 0.2);
+bgDecorGroup.add(floorRing2);
+
+// (D) 背景のサイバーネオンアーチ回廊 ＆ サイドレーザーピラー
+const archPillarGeo = new THREE.BoxGeometry(0.55, 22.0, 0.55);
+const archStripGeo = new THREE.BoxGeometry(0.18, 21.5, 0.62);
+const archTopGeo = new THREE.BoxGeometry(28.0, 0.45, 0.45);
+
+const bgArchMats = [
+  new THREE.MeshBasicMaterial({ color: 0x00f2fe }),
+  new THREE.MeshBasicMaterial({ color: 0xff2a85 }),
+  new THREE.MeshBasicMaterial({ color: 0xa855f7 }),
+  new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+];
+
+[-9.5, -16.5, -24.0, -32.0].forEach((zPos, idx) => {
+  const widthX = 13.5 + idx * 2.2;
+  const glowMat = bgArchMats[idx % bgArchMats.length];
+
+  [-1, 1].forEach((dir) => {
+    const px = dir * widthX;
+    const pillar = new THREE.Mesh(archPillarGeo, darkFrameMat);
+    pillar.position.set(px, 4.8, zPos);
+    bgDecorGroup.add(pillar);
+
+    const strip = new THREE.Mesh(archStripGeo, glowMat);
+    strip.position.set(px - dir * 0.22, 4.8, zPos);
+    bgDecorGroup.add(strip);
+  });
+
+  const topBeam = new THREE.Mesh(archTopGeo, glowMat);
+  topBeam.scale.x = (widthX * 2 + 0.6) / 28.0;
+  topBeam.position.set(0, 15.6 + idx * 0.6, zPos);
+  bgDecorGroup.add(topBeam);
+});
+
+// (E) 背面ホログラム・ジャックポットエンブレム（ゆっくり回転する多중ネオンリング）
+const bgHoloGroup = new THREE.Group();
+bgHoloGroup.position.set(0, 7.2, -13.5);
+bgDecorGroup.add(bgHoloGroup);
+
+const holoOuterRing = new THREE.Mesh(
+  new THREE.TorusGeometry(8.2, 0.09, 8, 48),
+  new THREE.MeshBasicMaterial({ color: 0x00f2fe, transparent: true, opacity: 0.55 })
+);
+bgHoloGroup.add(holoOuterRing);
+
+const holoInnerRing = new THREE.Mesh(
+  new THREE.TorusGeometry(6.4, 0.08, 8, 6), // 六角形ホログラムリング
+  new THREE.MeshBasicMaterial({ color: 0xff2a85, transparent: true, opacity: 0.6 })
+);
+bgHoloGroup.add(holoInnerRing);
+
+const holoCoreRing = new THREE.Mesh(
+  new THREE.TorusGeometry(4.8, 0.07, 8, 8), // 八角形ゴールドリング
+  new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.5 })
+);
+bgHoloGroup.add(holoCoreRing);
+
+// (F) 背景スターダスト・ネオンパーティクル (単一 THREE.Points で1ドローコール・超軽量)
+function createSparkleSprite() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+  grad.addColorStop(0.35, 'rgba(255, 255, 255, 0.7)');
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(canvas);
+}
+
+const BG_PARTICLE_COUNT = 160;
+const bgParticlePositions = new Float32Array(BG_PARTICLE_COUNT * 3);
+const bgParticleColors = new Float32Array(BG_PARTICLE_COUNT * 3);
+const paletteColors = [
+  new THREE.Color(0x00f2fe),
+  new THREE.Color(0xff2a85),
+  new THREE.Color(0xfde047),
+  new THREE.Color(0xa855f7),
+  new THREE.Color(0x34d399)
+];
+
+for (let i = 0; i < BG_PARTICLE_COUNT; i++) {
+  // 盤面の手前視界を邪魔しないよう、筐体周囲（|X| > 8.5）または背面（Z < -6.5）に配置
+  let px = (Math.random() - 0.5) * 56;
+  let py = -3.5 + Math.random() * 24;
+  let pz = -34 + Math.random() * 42;
+  if (Math.abs(px) < 9.0 && pz > -6.5) {
+    px = (px >= 0 ? 1 : -1) * (9.5 + Math.random() * 16);
+  }
+  bgParticlePositions[i * 3] = px;
+  bgParticlePositions[i * 3 + 1] = py;
+  bgParticlePositions[i * 3 + 2] = pz;
+
+  const col = paletteColors[i % paletteColors.length];
+  bgParticleColors[i * 3] = col.r;
+  bgParticleColors[i * 3 + 1] = col.g;
+  bgParticleColors[i * 3 + 2] = col.b;
+}
+
+const bgParticleGeo = new THREE.BufferGeometry();
+bgParticleGeo.setAttribute('position', new THREE.BufferAttribute(bgParticlePositions, 3));
+bgParticleGeo.setAttribute('color', new THREE.BufferAttribute(bgParticleColors, 3));
+
+const bgParticleMat = new THREE.PointsMaterial({
+  size: 0.65,
+  map: createSparkleSprite(),
+  vertexColors: true,
+  transparent: true,
+  opacity: 0.78,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending
+});
+const bgParticles = new THREE.Points(bgParticleGeo, bgParticleMat);
+bgDecorGroup.add(bgParticles);
 
 // ============================================================================
 // 7. 動的オブジェクト管理 (薄型リアルメダル形状・刻印テクスチャ・重厚物理)
@@ -2000,7 +2368,23 @@ function updatePointerWorldX(clientX, clientY) {
   }
 }
 
+let isCameraDragging = false;
+let camDragPrevX = 0;
+let camDragPrevY = 0;
+
+container.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+});
+
 container.addEventListener('pointerdown', (e) => {
+  if (e.button === 2) {
+    e.preventDefault();
+    isCameraDragging = true;
+    camDragPrevX = e.clientX;
+    camDragPrevY = e.clientY;
+    container.style.cursor = 'grabbing';
+    return;
+  }
   if (e.button !== 0) return;
   isPointerDown = true;
   updatePointerWorldX(e.clientX, e.clientY);
@@ -2008,12 +2392,46 @@ container.addEventListener('pointerdown', (e) => {
 });
 
 window.addEventListener('pointermove', (e) => {
+  if (isCameraDragging) {
+    const dx = e.clientX - camDragPrevX;
+    const dy = e.clientY - camDragPrevY;
+    camDragPrevX = e.clientX;
+    camDragPrevY = e.clientY;
+
+    camAzimuth -= dx * 0.0065;
+    camElevation = THREE.MathUtils.clamp(camElevation + dy * 0.0055, -0.32, 1.42);
+    updateCameraTransform();
+  }
   updatePointerWorldX(e.clientX, e.clientY);
 });
 
-window.addEventListener('pointerup', () => {
-  isPointerDown = false;
+window.addEventListener('pointerup', (e) => {
+  if (e.button === 2) {
+    isCameraDragging = false;
+    container.style.cursor = 'pointer';
+  }
+  if (e.button === 0) {
+    isPointerDown = false;
+  }
 });
+
+window.addEventListener('blur', () => {
+  isCameraDragging = false;
+  isPointerDown = false;
+  container.style.cursor = 'pointer';
+});
+
+container.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    const zoomFactor = Math.exp(e.deltaY * 0.0011);
+    camDistance = THREE.MathUtils.clamp(camDistance * zoomFactor, 5.5, 42.0);
+    updateCameraTransform();
+    updatePointerWorldX(e.clientX, e.clientY);
+  },
+  { passive: false }
+);
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {
@@ -2022,19 +2440,36 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// アクティブスキル管理
+// アクティブスキル管理（アコーディオン開閉＆コイン消費対応）
+const skillCardEl = document.getElementById('skill-card');
+const skillAccToggleBtn = document.getElementById('skill-accordion-toggle');
+const skillAccBadgeEl = document.getElementById('skill-acc-badge');
+
+if (skillAccToggleBtn && skillCardEl) {
+  skillAccToggleBtn.addEventListener('click', () => {
+    const isCollapsed = skillCardEl.classList.toggle('collapsed');
+    if (skillAccBadgeEl) {
+      skillAccBadgeEl.textContent = isCollapsed ? '▼ 開く' : '▲ 閉じる';
+    }
+  });
+}
+
 const skillCooldowns = {
-  shake: { remain: 0, max: 12, btn: document.getElementById('skill-shake'), cdEl: document.getElementById('cd-shake'), lastText: '' },
-  magnet: { remain: 0, max: 22, btn: document.getElementById('skill-magnet'), cdEl: document.getElementById('cd-magnet'), lastText: '' },
-  tower: { remain: 0, max: 35, btn: document.getElementById('skill-tower'), cdEl: document.getElementById('cd-tower'), lastText: '' }
+  shake: { remain: 0, max: 12, cost: 50, btn: document.getElementById('skill-shake'), cdEl: document.getElementById('cd-shake'), lastText: '' },
+  magnet: { remain: 0, max: 22, cost: 150, btn: document.getElementById('skill-magnet'), cdEl: document.getElementById('cd-magnet'), lastText: '' },
+  tower: { remain: 0, max: 35, cost: 500, btn: document.getElementById('skill-tower'), cdEl: document.getElementById('cd-tower'), lastText: '' }
 };
 const skillList = Object.values(skillCooldowns);
 
 let cameraShakeIntensity = 0;
 
 document.getElementById('skill-shake').addEventListener('click', () => {
-  if (skillCooldowns.shake.remain > 0) return;
-  skillCooldowns.shake.remain = skillCooldowns.shake.max;
+  const sk = skillCooldowns.shake;
+  if (sk.remain > 0 || state.coins < sk.cost) return;
+  state.coins -= sk.cost;
+  sk.remain = sk.max;
+  updateUI();
+  refreshShopLists();
   sfx.shake();
   cameraShakeIntensity = 0.38;
   // 跳ね上がらせず、重みのある振動で手前(+Z)へズシッと滑り出させる（タワーや重なったメダルも一体となって前進）
@@ -2046,12 +2481,16 @@ document.getElementById('skill-shake').addEventListener('click', () => {
       o.body.velocity.z = Math.max(o.body.velocity.z, 1.8);
     }
   });
-  createFloatingPopup('💥 台シェイク発動!!', window.innerWidth * 0.5, window.innerHeight * 0.5, '#f97316');
+  createFloatingPopup(`💥 台シェイク発動!! (-${sk.cost}🪙)`, window.innerWidth * 0.5, window.innerHeight * 0.5, '#f97316');
 });
 
 document.getElementById('skill-magnet').addEventListener('click', () => {
-  if (skillCooldowns.magnet.remain > 0) return;
-  skillCooldowns.magnet.remain = skillCooldowns.magnet.max;
+  const sk = skillCooldowns.magnet;
+  if (sk.remain > 0 || state.coins < sk.cost) return;
+  state.coins -= sk.cost;
+  sk.remain = sk.max;
+  updateUI();
+  refreshShopLists();
   sfx.slotWin(false);
   activeObjects.forEach((o) => {
     if (!o.inPinboard && o.body.position.y >= -0.2) {
@@ -2060,12 +2499,16 @@ document.getElementById('skill-magnet').addEventListener('click', () => {
       o.body.velocity.x *= 0.25; // 横落ちを防いで中央手前に集める！
     }
   });
-  createFloatingPopup('🧲 グラビティ吸引!!', window.innerWidth * 0.5, window.innerHeight * 0.5, '#38bdf8');
+  createFloatingPopup(`🧲 グラビティ吸引!! (-${sk.cost}🪙)`, window.innerWidth * 0.5, window.innerHeight * 0.5, '#38bdf8');
 });
 
 document.getElementById('skill-tower').addEventListener('click', () => {
-  if (skillCooldowns.tower.remain > 0) return;
-  skillCooldowns.tower.remain = skillCooldowns.tower.max;
+  const sk = skillCooldowns.tower;
+  if (sk.remain > 0 || state.coins < sk.cost) return;
+  state.coins -= sk.cost;
+  sk.remain = sk.max;
+  updateUI();
+  refreshShopLists();
   spawnCoinTower((Math.random() - 0.5) * 3.0, 2.8);
 });
 
@@ -2208,14 +2651,43 @@ function refreshShopLists() {
 }
 
 // 転生で獲得可能なVIPチップ計算（1回の転生につき固定で 1 VIP 獲得）
-const PRESTIGE_REQUIRED_COINS = 8000;
+const PRESTIGE_REQUIRED_COINS = 10000;
 function calcPendingVipChips() {
   return state.lifetimeCoins >= PRESTIGE_REQUIRED_COINS ? 1 : 0;
 }
 
-document.getElementById('btn-prestige').addEventListener('click', () => {
+const prestigeModalOverlay = document.getElementById('prestige-modal-overlay');
+const pmVipAfterEl = document.getElementById('pm-vip-after');
+const pmStartCoinsEl = document.getElementById('pm-start-coins');
+const btnPrestigeConfirm = document.getElementById('btn-prestige-confirm');
+const btnPrestigeCancel = document.getElementById('btn-prestige-cancel');
+
+function openPrestigeModal() {
   const gain = calcPendingVipChips();
   if (gain <= 0) return;
+  const startCoins = 120 * Math.pow(5, state.vipUpgrades.startingCoins);
+  if (pmVipAfterEl) {
+    pmVipAfterEl.textContent = `所持VIP: ${formatNumber(state.vipChips)} → ${formatNumber(state.vipChips + gain)}`;
+  }
+  if (pmStartCoinsEl) {
+    pmStartCoinsEl.textContent = `${formatNumber(startCoins)} 枚`;
+  }
+  if (prestigeModalOverlay) {
+    prestigeModalOverlay.classList.remove('hidden');
+  }
+}
+
+function closePrestigeModal() {
+  if (prestigeModalOverlay) {
+    prestigeModalOverlay.classList.add('hidden');
+  }
+}
+
+function executePrestige() {
+  const gain = calcPendingVipChips();
+  if (gain <= 0) return;
+
+  closePrestigeModal();
 
   state.vipChips += gain;
   const startCoins = 120 * Math.pow(5, state.vipUpgrades.startingCoins);
@@ -2236,7 +2708,22 @@ document.getElementById('btn-prestige').addEventListener('click', () => {
   updateUI();
   sfx.slotWin(true);
   createFloatingPopup(`👑 カジノ転生完了!! +${gain} VIPチップ!`, window.innerWidth * 0.5, window.innerHeight * 0.4, '#e879f9');
-});
+}
+
+document.getElementById('btn-prestige').addEventListener('click', openPrestigeModal);
+if (btnPrestigeConfirm) {
+  btnPrestigeConfirm.addEventListener('click', executePrestige);
+}
+if (btnPrestigeCancel) {
+  btnPrestigeCancel.addEventListener('click', closePrestigeModal);
+}
+if (prestigeModalOverlay) {
+  prestigeModalOverlay.addEventListener('click', (e) => {
+    if (e.target === prestigeModalOverlay) {
+      closePrestigeModal();
+    }
+  });
+}
 
 // タブ切り替え (DOM参照をキャッシュ)
 const tabBtns = Array.from(document.querySelectorAll('.tab-btn'));
@@ -2262,11 +2749,40 @@ document.getElementById('btn-sound').addEventListener('click', (e) => {
   e.currentTarget.textContent = `🔊 音: ${sfx.enabled ? 'ON' : 'OFF'}`;
 });
 
-document.getElementById('btn-reset').addEventListener('click', () => {
-  if (!confirm('セーブデータを完全に初期化しますか？')) return;
-  localStorage.removeItem('hyper_coin_pusher_3d_v1');
-  location.reload();
-});
+const resetModalOverlay = document.getElementById('reset-modal-overlay');
+const btnResetConfirm = document.getElementById('btn-reset-confirm');
+const btnResetCancel = document.getElementById('btn-reset-cancel');
+
+function openResetModal() {
+  if (resetModalOverlay) {
+    resetModalOverlay.classList.remove('hidden');
+  }
+}
+
+function closeResetModal() {
+  if (resetModalOverlay) {
+    resetModalOverlay.classList.add('hidden');
+  }
+}
+
+document.getElementById('btn-reset').addEventListener('click', openResetModal);
+if (btnResetCancel) {
+  btnResetCancel.addEventListener('click', closeResetModal);
+}
+if (btnResetConfirm) {
+  btnResetConfirm.addEventListener('click', () => {
+    closeResetModal();
+    localStorage.removeItem('hyper_coin_pusher_3d_v1');
+    location.reload();
+  });
+}
+if (resetModalOverlay) {
+  resetModalOverlay.addEventListener('click', (e) => {
+    if (e.target === resetModalOverlay) {
+      closeResetModal();
+    }
+  });
+}
 
 // ============================================================================
 // 13. UI更新ループ
@@ -2285,6 +2801,7 @@ const tierName = document.getElementById('tier-name');
 const tierSub = document.getElementById('tier-sub');
 const presLifetime = document.getElementById('pres-lifetime');
 const presGain = document.getElementById('pres-gain');
+const presProgressFill = document.getElementById('pres-progress-fill');
 const btnPrestige = document.getElementById('btn-prestige');
 const orbDots = [
   document.getElementById('orb-0'),
@@ -2324,16 +2841,20 @@ function updateUI() {
   tierName.textContent = tier.name;
   tierSub.textContent = `VIPコイン価値 Lv.${state.vipUpgrades.permMult} (1Lv毎に進化＆価値1.5倍!)`;
 
-  // 転生タブ更新
+  // 転生カード更新
   const gain = calcPendingVipChips();
   presLifetime.textContent = `${formatNumber(state.lifetimeCoins)} / ${formatNumber(PRESTIGE_REQUIRED_COINS)}`;
   presGain.textContent = `+${formatNumber(gain)} VIP`;
+  if (presProgressFill) {
+    const progPct = Math.min(100, Math.max(0, (state.lifetimeCoins / PRESTIGE_REQUIRED_COINS) * 100));
+    presProgressFill.style.width = `${progPct.toFixed(1)}%`;
+  }
   btnPrestige.disabled = gain <= 0;
   if (gain > 0) {
     btnPrestige.textContent = `👑 転生する (+${formatNumber(gain)} VIP)`;
   } else {
     const remain = Math.max(1, Math.ceil(PRESTIGE_REQUIRED_COINS - state.lifetimeCoins));
-    btnPrestige.textContent = `獲得 8,000 以上で転生可能 (あと ${formatNumber(remain)})`;
+    btnPrestige.textContent = `獲得 10,000 以上で転生可能 (あと ${formatNumber(remain)})`;
   }
 }
 
@@ -4152,7 +4673,7 @@ function animate(now) {
     }
   }
 
-  // 14.3 スキルクールダウン更新 (変化時のみDOM更新)
+  // 14.3 スキルクールダウン＆コイン残高チェック更新 (変化時のみDOM更新)
   for (let i = 0; i < skillList.length; i++) {
     const sk = skillList[i];
     if (sk.remain > 0) {
@@ -4162,17 +4683,25 @@ function animate(now) {
       if (sk.lastText !== text) {
         sk.lastText = text;
         sk.cdEl.textContent = text;
+        sk.cdEl.classList.add('cooling');
       }
-    } else if (sk.lastText !== 'READY') {
-      sk.btn.disabled = false;
-      sk.lastText = 'READY';
-      sk.cdEl.textContent = 'READY';
+    } else {
+      const canAfford = state.coins >= sk.cost;
+      if (sk.btn.disabled !== !canAfford) {
+        sk.btn.disabled = !canAfford;
+      }
+      const costText = `${formatNumber(sk.cost)} 🪙`;
+      if (sk.lastText !== costText) {
+        sk.lastText = costText;
+        sk.cdEl.textContent = costText;
+        sk.cdEl.classList.remove('cooling');
+      }
     }
   }
 
   // 14.4 120Hz 固定サブステップによる物理演算＆プッシャー移動＆タワー出現ハッチ制御
   const speedMult = (1 + (state.upgrades.pusherSpeed - 1) * 0.15) * (feverTimeRemaining > 0 ? 1.85 : 1.0);
-  const strokeHalf = 0.85 + (state.upgrades.pusherStroke - 1) * 0.06;
+  const strokeHalf = 0.58 + (state.upgrades.pusherStroke - 1) * 0.06;
   const omega = 1.65 * speedMult;
 
   const FIXED_DT = 1 / 120;
@@ -4279,6 +4808,14 @@ function animate(now) {
     chackerRingMat.emissive.setHex(0x00ffcc);
   }
 
+  // 14.5b 背景ホログラムリング＆パーティクルの軽量アニメーション（FEVER時は回転加速）
+  const bgAnimSpeed = feverTimeRemaining > 0 ? 2.6 : 1.0;
+  holoOuterRing.rotation.z += dt * 0.18 * bgAnimSpeed;
+  holoInnerRing.rotation.z -= dt * 0.28 * bgAnimSpeed;
+  holoCoreRing.rotation.z += dt * 0.42 * bgAnimSpeed;
+  bgParticles.rotation.y += dt * 0.035 * bgAnimSpeed;
+  bgParticles.position.y = Math.sin(now * 0.0012) * 0.35;
+
   // 14.6 各オブジェクトのメッシュ同期・チャッカー通過演出・落下判定
   for (let i = activeObjects.length - 1; i >= 0; i--) {
     const obj = activeObjects[i];
@@ -4333,17 +4870,16 @@ function animate(now) {
     }
   }
 
-  // 14.7 カメラシェイク演出
+  // 14.7 カメラシェイク演出（カスタム視点・ズーム状態を維持したまま揺らす）
   if (cameraShakeIntensity > 0) {
-    const preset = CAMERA_PRESETS[currentCamPreset];
     camera.position.set(
-      preset.pos.x + (Math.random() - 0.5) * cameraShakeIntensity,
-      preset.pos.y + (Math.random() - 0.5) * cameraShakeIntensity,
-      preset.pos.z + (Math.random() - 0.5) * cameraShakeIntensity
+      camBasePos.x + (Math.random() - 0.5) * cameraShakeIntensity,
+      camBasePos.y + (Math.random() - 0.5) * cameraShakeIntensity,
+      camBasePos.z + (Math.random() - 0.5) * cameraShakeIntensity
     );
     cameraShakeIntensity = Math.max(0, cameraShakeIntensity - dt * 1.5);
     if (cameraShakeIntensity === 0) {
-      applyCameraPreset(currentCamPreset);
+      updateCameraTransform();
     }
   }
 
