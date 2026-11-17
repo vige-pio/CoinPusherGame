@@ -753,7 +753,7 @@ const VIP_UPGRADES = [
     baseCost: 1,
     costScale: 1.0,
     maxLevel: 15,
-    effectText: (lvl) => `持続 ${20 + lvl * 4}秒`
+    effectText: (lvl) => `持続 ${10 + lvl * 4}秒`
   },
   {
     id: 'startingCoins',
@@ -2212,6 +2212,47 @@ const reelEls = [
 const slotStockEl = document.getElementById('slot-stock');
 const slotMaxStockEl = document.getElementById('slot-max-stock');
 const slotStatusEl = document.getElementById('slot-status');
+const slotProbEls = {
+  fever: document.getElementById('slot-prob-fever'),
+  orb: document.getElementById('slot-prob-orb'),
+  tow: document.getElementById('slot-prob-tow'),
+  ing: document.getElementById('slot-prob-ing'),
+  shower: document.getElementById('slot-prob-shower')
+};
+
+function getSlotProbabilities() {
+  const orbBonus = ((state.upgrades.orbChance || 1) - 1) * 0.01;
+  const feverCutoff = 0.05;
+  const orbCutoff = Math.min(0.72, 0.13 + orbBonus);
+  const towCutoff = Math.min(0.72, Math.max(orbCutoff, 0.25 + orbBonus * 0.5));
+  const ingCutoff = Math.min(0.72, Math.max(towCutoff, 0.36 + orbBonus));
+  const showerCutoff = Math.min(0.72, Math.max(ingCutoff, 0.52 + orbBonus));
+  const smallCutoff = 0.72;
+  return {
+    cutoffs: {
+      fever: feverCutoff,
+      orb: orbCutoff,
+      tow: towCutoff,
+      ing: ingCutoff,
+      shower: showerCutoff,
+      small: smallCutoff
+    },
+    probs: {
+      fever: feverCutoff,
+      orb: orbCutoff - feverCutoff,
+      tow: towCutoff - orbCutoff,
+      ing: ingCutoff - towCutoff,
+      shower: showerCutoff - ingCutoff,
+      small: smallCutoff - showerCutoff,
+      miss: 1 - smallCutoff
+    }
+  };
+}
+
+function formatSlotProb(prob) {
+  const pct = Math.round(prob * 1000) / 10;
+  return `${Number.isInteger(pct) ? pct.toFixed(0) : pct.toFixed(1)}%`;
+}
 
 function addSlotStock(amount = 1) {
   const maxStock = getMaxSlotStock();
@@ -2234,28 +2275,28 @@ function startNextSlotSpin() {
   reelEls.forEach((r) => r.classList.add('spinning'));
 
   // 当選抽選ロジック (従来より当選率・抽選倍率を引き下げて緊張感のあるバランスに調整)
-  const orbBonus = (state.upgrades.orbChance - 1) * 0.01;
+  const { cutoffs } = getSlotProbabilities();
   const roll = Math.random();
   let outcome = 'MISS';
   let finalReels = ['7', '🔮', '🪙'];
 
-  if (roll < 0.05) {
+  if (roll < cutoffs.fever) {
     outcome = 'FEVER'; // 777: 確変フィーバータイム (5%)
     finalReels = ['7', '7', '7'];
-  } else if (roll < 0.13 + orbBonus) {
+  } else if (roll < cutoffs.orb) {
     outcome = 'ORB'; // ORB召喚 (8% + α)
     finalReels = ['🔮', '🔮', '🔮'];
-  } else if (roll < 0.25 + orbBonus * 0.5) {
-    outcome = 'TOW'; // バベルチャージ+1 (12% + α)
+  } else if (roll < cutoffs.tow) {
+    outcome = 'TOW'; // バベルチャージ+1 (12% - α/2)
     finalReels = ['🏰', '🏰', '🏰'];
-  } else if (roll < 0.36 + orbBonus) {
-    outcome = 'ING'; // エメラルド召喚 (11% + α)
+  } else if (roll < cutoffs.ing) {
+    outcome = 'ING'; // エメラルド召喚 (11% + α/2)
     finalReels = ['💎', '💎', '💎'];
-  } else if (roll < 0.52 + orbBonus) {
+  } else if (roll < cutoffs.shower) {
     outcome = 'SHOWER'; // コインシャワー (16%)
     finalReels = ['🪙', '🪙', '🪙'];
-  } else if (roll < 0.72) {
-    // リーチ小当たり (20%)
+  } else if (roll < cutoffs.small) {
+    // リーチ小当たり (20% - α)
     outcome = 'SMALL';
     finalReels = ['7', '7', '🪙'];
   } else {
@@ -2325,7 +2366,7 @@ function resolveSlotOutcome(outcome) {
 
   if (outcome === 'FEVER') {
     sfx.slotWin(true, 'FEVER');
-    const dur = 20 + state.vipUpgrades.feverDuration * 4;
+    const dur = 10 + state.vipUpgrades.feverDuration * 4;
     feverTimeRemaining = Math.max(feverTimeRemaining, dur);
     updateSideGuards();
     slotStatusEl.textContent = `🔥 777大当たり!! FEVER ${dur}秒突入!!`;
@@ -3183,6 +3224,14 @@ function updateUI() {
     slotMaxStockEl.textContent = getMaxSlotStock();
   }
 
+  // スロット確率表示
+  const { probs } = getSlotProbabilities();
+  if (slotProbEls.fever) slotProbEls.fever.textContent = formatSlotProb(probs.fever);
+  if (slotProbEls.orb) slotProbEls.orb.textContent = formatSlotProb(probs.orb);
+  if (slotProbEls.tow) slotProbEls.tow.textContent = formatSlotProb(probs.tow);
+  if (slotProbEls.ing) slotProbEls.ing.textContent = formatSlotProb(probs.ing);
+  if (slotProbEls.shower) slotProbEls.shower.textContent = formatSlotProb(probs.shower);
+
   // コインティア表示
   const tIdx = getTierIndex();
   const tier = COIN_TIERS[tIdx];
@@ -3202,8 +3251,7 @@ function updateUI() {
   if (gain > 0) {
     btnPrestige.textContent = `👑 転生する (+${formatNumber(gain)} VIP)`;
   } else {
-    const remain = Math.max(1, Math.ceil(PRESTIGE_REQUIRED_COINS - state.lifetimeCoins));
-    btnPrestige.textContent = `獲得 10,000 枚以上で転生可能 (あと ${formatNumber(remain)} 枚)`;
+    btnPrestige.textContent = '獲得 10,000 枚以上で転生可能';
   }
 }
 

@@ -445,15 +445,42 @@ body {
 
 .slot-legend {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 3px 6px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
   margin-top: 6px;
-  font-size: 0.67rem;
-  color: #94a3b8;
 }
 
-.slot-legend b {
+.slot-legend-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 3px 2px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 0.62rem;
+  line-height: 1.1;
+  color: #94a3b8;
+  cursor: help;
+}
+
+.slot-legend-icon {
+  font-size: 0.82rem;
+  line-height: 1.1;
+}
+
+.slot-legend-seven {
+  font-weight: 900;
+  color: #fbbf24;
+  text-shadow: 0 0 8px rgba(251, 191, 36, 0.6);
+}
+
+.slot-legend-item b {
   color: #f8fafc;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Skills (Accordion Menu) */
@@ -1027,7 +1054,8 @@ body {
   pointer-events: none;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
+  padding: 16px 20px;
 }
 
 .roulette-modal {
