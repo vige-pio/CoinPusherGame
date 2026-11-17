@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 
+const urlParams = new URLSearchParams(window.location.search);
+const IS_DEBUG_MODE = (urlParams.get('debug') || '').trim().toLowerCase() === 'true';
+
 // ============================================================================
 // 1. 数値フォーマット (インフレ対応: K, M, B, T, Qa, Qi, Sx, Sp, Oc, No, Dc...)
 // ============================================================================
@@ -1957,6 +1960,15 @@ function removeObjectAt(idx) {
   }
 }
 
+function clearActiveObjects() {
+  while (activeObjects.length > 0) {
+    removeObjectAt(activeObjects.length - 1);
+  }
+  towerSweep.phase = 'IDLE';
+  towerSweep.queue = [];
+  towerHoleGroup.visible = false;
+}
+
 // 初期フィールドのコイン整列配置 (本物のメダルゲームのように薄く重厚に敷き詰める)
 function seedInitialTable() {
   // 下段フィールド 1層目（コイン直径 1.10 に対して十分な間隔を空けて初期干渉を防止）
@@ -2264,6 +2276,56 @@ function addSlotStock(amount = 1) {
   }
 }
 
+const SLOT_OUTCOME_REELS = {
+  FEVER: ['7', '7', '7'],
+  ORB: ['🔮', '🔮', '🔮'],
+  TOW: ['🏰', '🏰', '🏰'],
+  ING: ['💎', '💎', '💎'],
+  SHOWER: ['🪙', '🪙', '🪙'],
+  SMALL: ['7', '7', '🪙']
+};
+
+const SLOT_MISS_PATTERNS = [
+  ['7', '🔮', '🪙'],
+  ['💎', '7', '🔮'],
+  ['🪙', '🏰', '💎'],
+  ['🔮', '🪙', '7']
+];
+
+const debugForcedSlotQueue = [];
+
+function getSlotReelsForOutcome(outcome) {
+  if (SLOT_OUTCOME_REELS[outcome]) {
+    return SLOT_OUTCOME_REELS[outcome];
+  }
+  return SLOT_MISS_PATTERNS[Math.floor(Math.random() * SLOT_MISS_PATTERNS.length)];
+}
+
+function triggerDebugSlotSpin(outcome) {
+  debugForcedSlotQueue.push(outcome);
+  if (!slotSpinning) {
+    slotStock = Math.max(1, slotStock + 1);
+    slotStockEl.textContent = slotStock;
+    startNextSlotSpin();
+  } else {
+    slotStock += 1;
+    slotStockEl.textContent = slotStock;
+  }
+}
+
+function activateFeverMode(seconds, isAdd = false) {
+  feverTimeRemaining = isAdd ? feverTimeRemaining + seconds : Math.max(feverTimeRemaining, seconds);
+  updateSideGuards();
+}
+
+function stopFeverMode() {
+  feverTimeRemaining = 0;
+  feverRainAccum = 0;
+  feverBanner.classList.add('hidden');
+  feverLight.intensity = 0;
+  updateSideGuards();
+}
+
 function startNextSlotSpin() {
   if (slotSpinning || slotStock <= 0) return;
   slotStock--;
@@ -2274,42 +2336,28 @@ function startNextSlotSpin() {
 
   reelEls.forEach((r) => r.classList.add('spinning'));
 
-  // 当選抽選ロジック (従来より当選率・抽選倍率を引き下げて緊張感のあるバランスに調整)
-  const { cutoffs } = getSlotProbabilities();
-  const roll = Math.random();
   let outcome = 'MISS';
-  let finalReels = ['7', '🔮', '🪙'];
-
-  if (roll < cutoffs.fever) {
-    outcome = 'FEVER'; // 777: 確変フィーバータイム (5%)
-    finalReels = ['7', '7', '7'];
-  } else if (roll < cutoffs.orb) {
-    outcome = 'ORB'; // ORB召喚 (8% + α)
-    finalReels = ['🔮', '🔮', '🔮'];
-  } else if (roll < cutoffs.tow) {
-    outcome = 'TOW'; // バベルチャージ+1 (12% - α/2)
-    finalReels = ['🏰', '🏰', '🏰'];
-  } else if (roll < cutoffs.ing) {
-    outcome = 'ING'; // エメラルド召喚 (11% + α/2)
-    finalReels = ['💎', '💎', '💎'];
-  } else if (roll < cutoffs.shower) {
-    outcome = 'SHOWER'; // コインシャワー (16%)
-    finalReels = ['🪙', '🪙', '🪙'];
-  } else if (roll < cutoffs.small) {
-    // リーチ小当たり (20% - α)
-    outcome = 'SMALL';
-    finalReels = ['7', '7', '🪙'];
+  if (debugForcedSlotQueue.length > 0) {
+    outcome = debugForcedSlotQueue.shift();
   } else {
-    // ハズレ (28%)
-    outcome = 'MISS';
-    const missPatterns = [
-      ['7', '🔮', '🪙'],
-      ['💎', '7', '🔮'],
-      ['🪙', '🏰', '💎'],
-      ['🔮', '🪙', '7']
-    ];
-    finalReels = missPatterns[Math.floor(Math.random() * missPatterns.length)];
+    // 当選抽選ロジック (従来より当選率・抽選倍率を引き下げて緊張感のあるバランスに調整)
+    const { cutoffs } = getSlotProbabilities();
+    const roll = Math.random();
+    if (roll < cutoffs.fever) {
+      outcome = 'FEVER'; // 777: 確変フィーバータイム (5%)
+    } else if (roll < cutoffs.orb) {
+      outcome = 'ORB'; // ORB召喚 (8% + α)
+    } else if (roll < cutoffs.tow) {
+      outcome = 'TOW'; // バベルチャージ+1 (12% - α/2)
+    } else if (roll < cutoffs.ing) {
+      outcome = 'ING'; // エメラルド召喚 (11% + α/2)
+    } else if (roll < cutoffs.shower) {
+      outcome = 'SHOWER'; // コインシャワー (16%)
+    } else if (roll < cutoffs.small) {
+      outcome = 'SMALL'; // リーチ小当たり (20% - α)
+    }
   }
+  const finalReels = getSlotReelsForOutcome(outcome);
 
   const isReach = finalReels[0] === finalReels[1];
 
@@ -2367,8 +2415,7 @@ function resolveSlotOutcome(outcome) {
   if (outcome === 'FEVER') {
     sfx.slotWin(true, 'FEVER');
     const dur = 10 + state.vipUpgrades.feverDuration * 4;
-    feverTimeRemaining = Math.max(feverTimeRemaining, dur);
-    updateSideGuards();
+    activateFeverMode(dur, false);
     slotStatusEl.textContent = `🔥 777大当たり!! FEVER ${dur}秒突入!!`;
     createFloatingPopup('🔥 777 SUPER FEVER!! 🔥', window.innerWidth * 0.5, window.innerHeight * 0.35, '#ff2a85');
   } else if (outcome === 'ORB') {
@@ -2483,8 +2530,13 @@ function drawWheel(angle) {
   wheelCtx.fill();
 }
 
-function triggerJackpotRoulette() {
-  if (isRouletteActive) return;
+function triggerJackpotRoulette(forcedPrizeType = null) {
+  if (isRouletteActive) {
+    if (forcedPrizeType) {
+      createFloatingPopup('⏳ ルーレット回転中です', window.innerWidth * 0.5, window.innerHeight * 0.35, '#fbbf24');
+    }
+    return;
+  }
   isRouletteActive = true;
   rouletteOverlay.classList.remove('hidden');
   const curCharge = state.babelCharge || 0;
@@ -2499,10 +2551,24 @@ function triggerJackpotRoulette() {
   }
 
   const startAngle = wheelAngle;
-  const totalRotation = Math.PI * 2 * (6 + Math.random() * 4);
+  const arc = (Math.PI * 2) / WHEEL_WEDGES.length;
+  let totalRotation = Math.PI * 2 * (6 + Math.random() * 4);
+  if (forcedPrizeType) {
+    const matchingIndices = [];
+    for (let i = 0; i < WHEEL_WEDGES.length; i++) {
+      if (WHEEL_WEDGES[i].type === forcedPrizeType) matchingIndices.push(i);
+    }
+    if (matchingIndices.length > 0) {
+      const targetIdx = matchingIndices[Math.floor(Math.random() * matchingIndices.length)];
+      const targetNorm = (targetIdx + 0.5) * arc;
+      const desiredMod = ((-Math.PI / 2 - targetNorm) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+      const startMod = ((startAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      const deltaMod = (desiredMod - startMod + Math.PI * 2) % (Math.PI * 2);
+      totalRotation = Math.PI * 2 * 6 + deltaMod;
+    }
+  }
   const duration = 3400;
   const startTime = performance.now();
-  const arc = (Math.PI * 2) / WHEEL_WEDGES.length;
   let lastTickWedge = -1;
 
   function animateWheel(now) {
@@ -2562,8 +2628,7 @@ function applyRoulettePrize(prize) {
     spawnCoinTower(0, 2.8, turns, valueMult);
   } else if (prize.type === 'FEVER') {
     const dur = 25 + state.vipUpgrades.feverDuration * 4;
-    feverTimeRemaining += dur;
-    updateSideGuards();
+    activateFeverMode(dur, true);
     rouletteResultEl.textContent = `🔥 SUPER FEVER +${dur}秒 発動!!`;
   } else if (prize.type === 'VIP') {
     state.vipChips += 1;
@@ -2720,6 +2785,10 @@ container.addEventListener(
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
+      return;
+    }
     e.preventDefault();
     tryDropPlayerCoin((Math.random() - 0.5) * 8, false);
   }
@@ -2749,13 +2818,7 @@ const skillList = Object.values(skillCooldowns);
 
 let cameraShakeIntensity = 0;
 
-document.getElementById('skill-shake').addEventListener('click', () => {
-  const sk = skillCooldowns.shake;
-  if (sk.remain > 0 || state.money < sk.cost) return;
-  state.money -= sk.cost;
-  sk.remain = sk.max;
-  updateUI();
-  refreshShopLists();
+function executeShakeEffect(costLabel) {
   sfx.shake();
   cameraShakeIntensity = 0.38;
   // 跳ね上がらせず、重みのある振動で手前(+Z)へズシッと滑り出させる（タワーや重なったメダルも一体となって前進）
@@ -2767,7 +2830,29 @@ document.getElementById('skill-shake').addEventListener('click', () => {
       o.body.velocity.z = Math.max(o.body.velocity.z, 1.8);
     }
   });
-  createFloatingPopup(`💥 台シェイク発動!! (-¥${formatNumber(sk.cost)})`, window.innerWidth * 0.5, window.innerHeight * 0.5, '#f97316');
+  createFloatingPopup(`💥 台シェイク発動!! (${costLabel})`, window.innerWidth * 0.5, window.innerHeight * 0.5, '#f97316');
+}
+
+function executeMagnetEffect(costLabel) {
+  sfx.magnetSkill();
+  activeObjects.forEach((o) => {
+    if (!o.inPinboard && o.body.position.y >= -0.2) {
+      o.body.position.z += 0.55;
+      o.body.velocity.z = Math.max(o.body.velocity.z, 2.8);
+      o.body.velocity.x *= 0.25; // 横落ちを防いで中央手前に集める！
+    }
+  });
+  createFloatingPopup(`🧲 グラビティ吸引!! (${costLabel})`, window.innerWidth * 0.5, window.innerHeight * 0.5, '#38bdf8');
+}
+
+document.getElementById('skill-shake').addEventListener('click', () => {
+  const sk = skillCooldowns.shake;
+  if (sk.remain > 0 || state.money < sk.cost) return;
+  state.money -= sk.cost;
+  sk.remain = sk.max;
+  updateUI();
+  refreshShopLists();
+  executeShakeEffect(`-¥${formatNumber(sk.cost)}`);
 });
 
 document.getElementById('skill-magnet').addEventListener('click', () => {
@@ -2777,15 +2862,7 @@ document.getElementById('skill-magnet').addEventListener('click', () => {
   sk.remain = sk.max;
   updateUI();
   refreshShopLists();
-  sfx.magnetSkill();
-  activeObjects.forEach((o) => {
-    if (!o.inPinboard && o.body.position.y >= -0.2) {
-      o.body.position.z += 0.55;
-      o.body.velocity.z = Math.max(o.body.velocity.z, 2.8);
-      o.body.velocity.x *= 0.25; // 横落ちを防いで中央手前に集める！
-    }
-  });
-  createFloatingPopup(`🧲 グラビティ吸引!! (-¥${formatNumber(sk.cost)})`, window.innerWidth * 0.5, window.innerHeight * 0.5, '#38bdf8');
+  executeMagnetEffect(`-¥${formatNumber(sk.cost)}`);
 });
 
 document.getElementById('skill-tower').addEventListener('click', () => {
@@ -2861,6 +2938,26 @@ function initShopLists() {
   refreshShopLists();
 }
 
+function syncAllObjectValuesAndMaterials() {
+  const newTierIdx = getTierIndex();
+  const newBaseVal = getBaseCoinValue();
+  const slotMult = Math.pow(1.12, (state.upgrades.slotMultiplier || 1) - 1);
+  for (let i = 0; i < activeObjects.length; i++) {
+    const o = activeObjects[i];
+    if (o.type === 'coin') {
+      if (o.tierIdx !== newTierIdx) {
+        o.tierIdx = newTierIdx;
+        o.mesh.material = tierMaterials[newTierIdx];
+      }
+      o.value = newBaseVal;
+    } else if (o.type === 'orb') {
+      o.value = newBaseVal * 25;
+    } else if (o.type === 'ingot') {
+      o.value = newBaseVal * 50 * slotMult;
+    }
+  }
+}
+
 function tryBuyUpgrade(def, lvlStore, isVip) {
   const curLvl = lvlStore[def.id] || 0;
   if (curLvl >= def.maxLevel) return false;
@@ -2874,23 +2971,7 @@ function tryBuyUpgrade(def, lvlStore, isVip) {
   }
   lvlStore[def.id] = curLvl + 1;
   if (def.id === 'permMult') {
-    const newTierIdx = getTierIndex();
-    const newBaseVal = getBaseCoinValue();
-    const slotMult = Math.pow(1.12, (state.upgrades.slotMultiplier || 1) - 1);
-    for (let i = 0; i < activeObjects.length; i++) {
-      const o = activeObjects[i];
-      if (o.type === 'coin') {
-        if (o.tierIdx !== newTierIdx) {
-          o.tierIdx = newTierIdx;
-          o.mesh.material = tierMaterials[newTierIdx];
-        }
-        o.value = newBaseVal;
-      } else if (o.type === 'orb') {
-        o.value = newBaseVal * 25;
-      } else if (o.type === 'ingot') {
-        o.value = newBaseVal * 50 * slotMult;
-      }
-    }
+    syncAllObjectValuesAndMaterials();
     sfx.coinEvolve();
   } else {
     sfx.buyUpgrade(isVip, holdBuyTickCount);
@@ -3044,9 +3125,7 @@ function executePrestige() {
   state.upgrades = structuredClone(DEFAULT_STATE.upgrades);
 
   // フィールドのコインをリセットして再配置
-  while (activeObjects.length > 0) {
-    removeObjectAt(activeObjects.length - 1);
-  }
+  clearActiveObjects();
   seedInitialTable();
   updateSideGuards();
   saveState();
@@ -5075,6 +5154,424 @@ updateSideGuards();
 initShopLists();
 updateUI();
 
+// ============================================================================
+// 13.5 デバッグモード (?debug=true で有効化)
+// ============================================================================
+const debugObjCountEl = document.getElementById('debug-obj-count');
+
+function debugNotify(text, color = '#67e8f9') {
+  createFloatingPopup(`🐞 ${text}`, window.innerWidth * 0.5, window.innerHeight * 0.26, color);
+}
+
+function spawnAtFrontEdge(type) {
+  const slotMult = Math.pow(1.12, (state.upgrades.slotMultiplier || 1) - 1);
+  const customValue = type === 'ingot' ? getBaseCoinValue() * 50 * slotMult : null;
+  const obj = spawnCoin({
+    x: (Math.random() - 0.5) * 4.5,
+    y: 1.4,
+    z: FRONT_EDGE_Z + 0.12,
+    type,
+    customValue,
+    exactPos: true
+  });
+  obj.body.velocity.set(0, -1.8, 2.2);
+}
+
+function spawnChackerDirectCoin() {
+  const obj = spawnCoin({
+    x: chackerGroup.position.x + chackerVx * 0.08,
+    y: CHACKER_Y + 0.45,
+    z: CHACKER_Z,
+    type: 'coin',
+    standUp: true,
+    exactPos: true
+  });
+  obj.body.velocity.set(chackerVx, -6.5, 0);
+}
+
+function applyUpgradeBatch(defs, store, defaultStore, mode) {
+  const prevPerm = state.vipUpgrades.permMult || 0;
+  for (let i = 0; i < defs.length; i++) {
+    const d = defs[i];
+    if (mode === 'inc') {
+      store[d.id] = Math.min(d.maxLevel, (store[d.id] || 0) + 1);
+    } else if (mode === 'max') {
+      store[d.id] = d.maxLevel;
+    } else {
+      store[d.id] = defaultStore[d.id];
+    }
+  }
+  syncAllObjectValuesAndMaterials();
+  updateSideGuards();
+  if ((state.vipUpgrades.permMult || 0) > prevPerm) {
+    sfx.coinEvolve();
+  }
+  saveState();
+  refreshShopLists();
+  updateUI();
+}
+
+function initDebugMode() {
+  if (!IS_DEBUG_MODE) return;
+
+  const toggleBtn = document.getElementById('btn-debug-toggle');
+  const panel = document.getElementById('debug-panel');
+  const header = document.getElementById('debug-panel-header');
+  const body = document.getElementById('debug-panel-body');
+  const collapseBtn = document.getElementById('btn-debug-collapse');
+  const closeBtn = document.getElementById('btn-debug-close');
+  if (!toggleBtn || !panel || !header || !body) return;
+
+  const clampDebugPanelPos = () => {
+    if (panel.classList.contains('hidden')) return;
+    const rect = panel.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxTop = Math.max(8, window.innerHeight - 44);
+    const curLeft = parseFloat(panel.style.left);
+    const curTop = parseFloat(panel.style.top);
+    const nextLeft = Number.isFinite(curLeft) ? curLeft : rect.left;
+    const nextTop = Number.isFinite(curTop) ? curTop : rect.top;
+    panel.style.left = `${Math.max(8, Math.min(maxLeft, nextLeft))}px`;
+    panel.style.top = `${Math.max(8, Math.min(maxTop, nextTop))}px`;
+  };
+
+  const setPanelVisible = (visible) => {
+    panel.classList.toggle('hidden', !visible);
+    toggleBtn.classList.toggle('active', visible);
+    if (visible) {
+      clampDebugPanelPos();
+    }
+  };
+
+  toggleBtn.classList.remove('hidden');
+  setPanelVisible(true);
+
+  toggleBtn.addEventListener('click', () => {
+    sfx.uiClick(1.05);
+    setPanelVisible(panel.classList.contains('hidden'));
+  });
+
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      sfx.uiClick(0.9);
+      setPanelVisible(false);
+    });
+  }
+
+  if (collapseBtn) {
+    collapseBtn.addEventListener('click', () => {
+      const collapsed = panel.classList.toggle('collapsed');
+      sfx.uiClick(collapsed ? 0.88 : 1.12);
+      collapseBtn.textContent = collapsed ? '▢' : '＿';
+    });
+  }
+
+  // パネルヘッダーのドラッグ移動
+  let isDragging = false;
+  let dragOffsetX = 0;
+  let dragOffsetY = 0;
+
+  header.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button')) return;
+    e.preventDefault();
+    const rect = panel.getBoundingClientRect();
+    isDragging = true;
+    dragOffsetX = e.clientX - rect.left;
+    dragOffsetY = e.clientY - rect.top;
+    panel.style.left = `${rect.left}px`;
+    panel.style.top = `${rect.top}px`;
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!isDragging) return;
+    panel.style.left = `${e.clientX - dragOffsetX}px`;
+    panel.style.top = `${e.clientY - dragOffsetY}px`;
+    clampDebugPanelPos();
+  });
+
+  window.addEventListener('pointerup', () => {
+    isDragging = false;
+  });
+
+  window.addEventListener('resize', clampDebugPanelPos);
+
+  const commitState = () => {
+    updateUI();
+    refreshShopLists();
+    saveState();
+  };
+
+  const DEBUG_SECTIONS = [
+    {
+      title: '💰 通貨・リソース操作',
+      cols: 3,
+      items: [
+        { label: '🪙 +100枚', cls: 'dbg-gold', action: () => { state.coins += 100; debugNotify('コイン +100枚', '#fde047'); commitState(); } },
+        { label: '🪙 +10K枚', cls: 'dbg-gold', action: () => { state.coins += 10000; debugNotify('コイン +10,000枚', '#fde047'); commitState(); } },
+        { label: '🪙 0枚にする', cls: 'dbg-danger', action: () => { state.coins = 0; debugNotify('所持コインを0枚にしました', '#fca5a5'); commitState(); } },
+        { label: '💴 +¥1,000', cls: 'dbg-emerald', action: () => { state.money += 1000; debugNotify('所持金 +¥1,000', '#34d399'); commitState(); } },
+        { label: '💴 +¥100万', cls: 'dbg-emerald', action: () => { state.money += 1e6; debugNotify('所持金 +¥1M', '#34d399'); commitState(); } },
+        { label: '💴 +¥1兆', cls: 'dbg-emerald', action: () => { state.money += 1e12; debugNotify('所持金 +¥1T', '#34d399'); commitState(); } },
+        { label: '💴 所持金 ×10', cls: 'dbg-emerald', action: () => { state.money = Math.max(1000, state.money * 10); debugNotify('所持金 ×10倍!', '#34d399'); commitState(); } },
+        { label: '💴 ¥0にする', cls: 'dbg-danger', action: () => { state.money = 0; debugNotify('所持金を¥0にしました', '#fca5a5'); commitState(); } },
+        { label: '👑 VIP +1', cls: 'dbg-purple', action: () => { state.vipChips += 1; debugNotify('VIPチップ +1', '#e879f9'); commitState(); } },
+        { label: '👑 VIP +50', cls: 'dbg-purple', action: () => { state.vipChips += 50; debugNotify('VIPチップ +50', '#e879f9'); commitState(); } },
+        { label: '🏆 JP +10万', cls: 'dbg-gold', action: () => { state.jackpotPool += 100000; debugNotify('JPプール +¥100K', '#fbbf24'); commitState(); } },
+        { label: '🏆 JP ×10倍', cls: 'dbg-gold', action: () => { state.jackpotPool *= 10; debugNotify('JPプール ×10倍!', '#fbbf24'); commitState(); } }
+      ]
+    },
+    {
+      title: '🔮 オーブ・盤面アイテム召喚',
+      cols: 2,
+      items: [
+        {
+          label: '🔮 オーブゲージ +1',
+          cls: 'dbg-pink',
+          action: () => {
+            state.orbsCollected++;
+            sfx.orbGet(Math.min(3, state.orbsCollected));
+            if (state.orbsCollected >= 3) {
+              state.orbsCollected = 0;
+              triggerJackpotRoulette();
+              debugNotify('オーブ3/3達成 → ルーレット開始!', '#ff2a85');
+            } else {
+              debugNotify(`オーブゲージ ${state.orbsCollected}/3`, '#ff2a85');
+            }
+            commitState();
+          }
+        },
+        {
+          label: '🔮 ゲージ 3/3 (即JP)',
+          cls: 'dbg-pink',
+          action: () => {
+            state.orbsCollected = 0;
+            sfx.orbGet(3);
+            triggerJackpotRoulette();
+            commitState();
+          }
+        },
+        {
+          label: '🔮 オーブ召喚 (盤面)',
+          cls: 'dbg-pink',
+          action: () => {
+            spawnCoin({ x: (Math.random() - 0.5) * 4, y: 2.8, z: -1.1, type: 'orb' });
+            debugNotify('盤面にラッキーオーブ召喚!', '#ff2a85');
+          }
+        },
+        {
+          label: '🔮 オーブ (手前落下)',
+          cls: 'dbg-pink',
+          action: () => {
+            spawnAtFrontEdge('orb');
+            debugNotify('手前エッジにオーブ投下!', '#ff2a85');
+          }
+        },
+        {
+          label: '💎 エメラルド (盤面)',
+          cls: 'dbg-emerald',
+          action: () => {
+            const slotMult = Math.pow(1.12, (state.upgrades.slotMultiplier || 1) - 1);
+            spawnCoin({ x: (Math.random() - 0.5) * 4, y: 2.8, z: -1.1, type: 'ingot', customValue: getBaseCoinValue() * 50 * slotMult });
+            debugNotify('盤面にエメラルド召喚!', '#34d399');
+          }
+        },
+        {
+          label: '💎 エメラルド (手前落下)',
+          cls: 'dbg-emerald',
+          action: () => {
+            spawnAtFrontEdge('ingot');
+            debugNotify('手前エッジにエメラルド投下!', '#34d399');
+          }
+        },
+        {
+          label: '🪙 コイン×10 (盤面)',
+          cls: 'dbg-gold',
+          action: () => {
+            for (let i = 0; i < 10; i++) {
+              spawnCoin({ x: (Math.random() - 0.5) * 8, y: 2.8 + (i % 3) * 0.35, z: -1.3 + Math.random() * 2.4, type: 'coin' });
+            }
+            debugNotify('盤面にコイン×10追加!', '#fde047');
+          }
+        },
+        {
+          label: '🪙 ピンボード投入×5',
+          cls: 'dbg-gold',
+          action: () => {
+            for (let i = 0; i < 5; i++) {
+              spawnCoin({ x: (i - 2) * 1.9 + (Math.random() - 0.5) * 0.3, y: 8.35 + i * 0.14, z: -2.95, type: 'coin', standUp: true });
+            }
+            debugNotify('ピンボードにコイン×5投入!', '#fde047');
+          }
+        },
+        {
+          label: '🪙 シャワー (12枚)',
+          cls: 'dbg-gold',
+          action: () => {
+            resolveSlotOutcome('SHOWER');
+            debugNotify('コインシャワー発動!', '#fde047');
+          }
+        },
+        {
+          label: '⛲ コイン噴水 (45枚)',
+          cls: 'dbg-gold',
+          action: () => {
+            spawnFountain(45);
+            debugNotify('コイン噴水(45枚)発動!', '#fde047');
+          }
+        },
+        {
+          label: '🎯 チャッカー直撃投入',
+          cls: 'dbg-cyan',
+          action: () => {
+            spawnChackerDirectCoin();
+            debugNotify('チャッカーリング直撃コイン投入!', '#00ffcc');
+          }
+        },
+        {
+          label: '🔮 オーブゲージ 0',
+          cls: '',
+          action: () => {
+            state.orbsCollected = 0;
+            debugNotify('オーブゲージを0にリセット', '#cbd5e1');
+            commitState();
+          }
+        }
+      ]
+    },
+    {
+      title: '🎡 ルーレット即時開始・出目指定',
+      cols: 2,
+      items: [
+        { label: '🎡 ルーレット (ランダム)', cls: 'dbg-gold', action: () => triggerJackpotRoulette() },
+        { label: '🏆 GRAND JP (指定)', cls: 'dbg-gold', action: () => triggerJackpotRoulette('GRAND') },
+        { label: '🏰 TOWER (指定)', cls: 'dbg-emerald', action: () => triggerJackpotRoulette('TOWER') },
+        { label: '🔥 SUPER FEVER (指定)', cls: 'dbg-pink', action: () => triggerJackpotRoulette('FEVER') },
+        { label: '👑 VIPチップ +1 (指定)', cls: 'dbg-purple', action: () => triggerJackpotRoulette('VIP') },
+        { label: '💨 ハズレ🔮×2 (指定)', cls: '', action: () => triggerJackpotRoulette('MISS_ORB2') }
+      ]
+    },
+    {
+      title: '🎰 スロット・FEVERギミック',
+      cols: 3,
+      items: [
+        { label: '🎟️ 保留 +1', cls: 'dbg-cyan', action: () => addSlotStock(1) },
+        { label: '🎟️ 保留 +5', cls: 'dbg-cyan', action: () => addSlotStock(5) },
+        { label: '🎟️ 保留 MAX', cls: 'dbg-cyan', action: () => addSlotStock(getMaxSlotStock()) },
+        { label: '7️⃣ 777(FEVER)', cls: 'dbg-pink', action: () => triggerDebugSlotSpin('FEVER') },
+        { label: '🔮 🔮🔮🔮', cls: 'dbg-pink', action: () => triggerDebugSlotSpin('ORB') },
+        { label: '🏰 🏰🏰🏰', cls: 'dbg-emerald', action: () => triggerDebugSlotSpin('TOW') },
+        { label: '💎 💎💎💎', cls: 'dbg-emerald', action: () => triggerDebugSlotSpin('ING') },
+        { label: '🪙 🪙🪙🪙', cls: 'dbg-gold', action: () => triggerDebugSlotSpin('SHOWER') },
+        { label: '✨ リーチ小当', cls: 'dbg-gold', action: () => triggerDebugSlotSpin('SMALL') },
+        { label: '💨 ハズレ', cls: '', action: () => triggerDebugSlotSpin('MISS') },
+        { label: '🧹 保留 0', cls: '', action: () => { slotStock = 0; debugForcedSlotQueue.length = 0; slotStockEl.textContent = '0'; debugNotify('スロット保留を0にしました', '#cbd5e1'); } },
+        { label: '🔥 正規FEVER', cls: 'dbg-pink', action: () => { const dur = 10 + state.vipUpgrades.feverDuration * 4; activateFeverMode(dur, false); sfx.slotWin(true, 'FEVER'); debugNotify(`正規FEVER発動 (${dur}秒)!`, '#ff2a85'); } },
+        { label: '🔥 FEVER +15s', cls: 'dbg-pink', action: () => { activateFeverMode(15, true); sfx.slotWin(true, 'FEVER'); debugNotify('FEVER +15秒!', '#ff2a85'); } },
+        { label: '🔥 FEVER +60s', cls: 'dbg-pink', action: () => { activateFeverMode(60, true); sfx.slotWin(true, 'FEVER'); debugNotify('FEVER +60秒!', '#ff2a85'); } },
+        { label: '⏹️ FEVER終了', cls: 'dbg-danger', action: () => { stopFeverMode(); debugNotify('FEVERを終了しました', '#fca5a5'); } }
+      ]
+    },
+    {
+      title: '🏰 バベルチャージ・コインタワー',
+      cols: 2,
+      items: [
+        { label: '⚡ チャージ +1', cls: 'dbg-emerald', action: () => addBabelCharge(1, '🐞 DEBUG') },
+        { label: '⚡ チャージ MAX (10)', cls: 'dbg-emerald', action: () => { state.babelCharge = MAX_BABEL_CHARGE; sfx.babelChargeUp(MAX_BABEL_CHARGE); debugNotify(`バベルチャージ MAX (${MAX_BABEL_CHARGE})`, '#34d399'); commitState(); } },
+        { label: '⚡ チャージ 0', cls: '', action: () => { state.babelCharge = 0; debugNotify('バベルチャージを0にしました', '#cbd5e1'); commitState(); } },
+        { label: '🗼 現チャージで召喚', cls: 'dbg-gold', action: () => { const c = state.babelCharge || 0; spawnCoinTower(0, 2.8, getTowerTurnsForCharge(c), getTowerValueMultForCharge(c)); } },
+        { label: '🗼 3段タワー (基本)', cls: 'dbg-gold', action: () => spawnCoinTower(0, 2.8, TOWER_BASE_TURNS, 1) },
+        { label: '🗼 7段タワー (中)', cls: 'dbg-gold', action: () => spawnCoinTower(0, 2.8, 7, 1) },
+        { label: '🗼 13段タワー (高)', cls: 'dbg-gold', action: () => spawnCoinTower(0, 2.8, 13, 1) },
+        { label: '🗼 23段タワー (MAX)', cls: 'dbg-gold', action: () => spawnCoinTower(0, 2.8, TOWER_MAX_TURNS, 1) }
+      ]
+    },
+    {
+      title: '⚡ スキル・物理・盤面ユーティリティ',
+      cols: 2,
+      items: [
+        { label: '💥 台シェイク (無料)', cls: 'dbg-gold', action: () => executeShakeEffect('DEBUG FREE') },
+        { label: '🧲 グラビティ吸引 (無料)', cls: 'dbg-cyan', action: () => executeMagnetEffect('DEBUG FREE') },
+        { label: '⏱️ 全スキルCDリセット', cls: 'dbg-cyan', action: () => { skillList.forEach((sk) => { sk.remain = 0; }); debugNotify('スキルクールダウンをリセット!', '#38bdf8'); } },
+        { label: '🎥 カメラ視点リセット', cls: 'dbg-cyan', action: () => { applyCameraPreset(currentCamPreset); debugNotify('カメラ角度・距離をリセット!', '#38bdf8'); } },
+        { label: '🧹 盤面初期配置リセット', cls: 'dbg-cyan', action: () => { clearActiveObjects(); seedInitialTable(); debugNotify('盤面を初期配置にリセット!', '#38bdf8'); } },
+        { label: '🧽 盤面オブジェクト全消去', cls: 'dbg-danger', action: () => { clearActiveObjects(); debugNotify('盤面オブジェクトを全消去!', '#fca5a5'); } }
+      ]
+    },
+    {
+      title: '🛠️ 強化・進化・転生・データ',
+      cols: 2,
+      items: [
+        { label: '⬆️ 通常/ギミック +1Lv', cls: 'dbg-cyan', action: () => { applyUpgradeBatch([...CORE_UPGRADES, ...GIMMICK_UPGRADES], state.upgrades, DEFAULT_STATE.upgrades, 'inc'); debugNotify('通常/ギミック強化 +1Lv!', '#38bdf8'); } },
+        { label: '🔥 通常/ギミック MAX', cls: 'dbg-gold', action: () => { applyUpgradeBatch([...CORE_UPGRADES, ...GIMMICK_UPGRADES], state.upgrades, DEFAULT_STATE.upgrades, 'max'); debugNotify('通常/ギミック強化 ALL MAX!', '#fde047'); } },
+        { label: '👑 VIP強化 +1Lv', cls: 'dbg-purple', action: () => { applyUpgradeBatch(VIP_UPGRADES, state.vipUpgrades, DEFAULT_STATE.vipUpgrades, 'inc'); debugNotify('VIP強化 +1Lv!', '#e879f9'); } },
+        { label: '👑 VIP強化 MAX', cls: 'dbg-purple', action: () => { applyUpgradeBatch(VIP_UPGRADES, state.vipUpgrades, DEFAULT_STATE.vipUpgrades, 'max'); debugNotify('VIP強化 ALL MAX!', '#e879f9'); } },
+        {
+          label: '✨ コインランク +1',
+          cls: 'dbg-gold',
+          action: () => {
+            state.vipUpgrades.permMult = Math.min(100, (state.vipUpgrades.permMult || 0) + 1);
+            syncAllObjectValuesAndMaterials();
+            sfx.coinEvolve();
+            debugNotify(`コイン進化: ${COIN_TIERS[getTierIndex()].name}`, '#fde047');
+            commitState();
+          }
+        },
+        {
+          label: '🔄 コインランク 0',
+          cls: '',
+          action: () => {
+            state.vipUpgrades.permMult = 0;
+            syncAllObjectValuesAndMaterials();
+            debugNotify('コインランクをLv.0に戻しました', '#cbd5e1');
+            commitState();
+          }
+        },
+        { label: '👑 累計 +1万枚 (転生可)', cls: 'dbg-purple', action: () => { state.lifetimeCoins += PRESTIGE_REQUIRED_COINS; debugNotify('累計獲得 +10,000枚 (転生解放!)', '#e879f9'); commitState(); } },
+        { label: '👑 転生確認を開く', cls: 'dbg-purple', action: () => { if (calcPendingVipChips() <= 0) state.lifetimeCoins = Math.max(state.lifetimeCoins, PRESTIGE_REQUIRED_COINS); updateUI(); openPrestigeModal(); } },
+        { label: '🔄 通常強化 初期化', cls: '', action: () => { applyUpgradeBatch([...CORE_UPGRADES, ...GIMMICK_UPGRADES], state.upgrades, DEFAULT_STATE.upgrades, 'reset'); debugNotify('通常/ギミック強化を初期化', '#cbd5e1'); } },
+        { label: '🗑️ セーブ消去＆再読込', cls: 'dbg-danger', action: () => { localStorage.removeItem('hyper_coin_pusher_3d_v1'); location.reload(); } }
+      ]
+    }
+  ];
+
+  body.innerHTML = '';
+  DEBUG_SECTIONS.forEach((sec) => {
+    const details = document.createElement('details');
+    details.className = 'debug-section';
+    details.open = true;
+
+    const summary = document.createElement('summary');
+    summary.className = 'debug-section-title';
+    summary.textContent = sec.title;
+    details.appendChild(summary);
+
+    const grid = document.createElement('div');
+    grid.className = `debug-grid${sec.cols === 3 ? ' cols-3' : ''}`;
+
+    sec.items.forEach((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `debug-btn${item.cls ? ` ${item.cls}` : ''}`;
+      btn.textContent = item.label;
+      btn.title = item.label;
+      btn.addEventListener('click', () => {
+        sfx.uiClick(1.08);
+        item.action();
+      });
+      grid.appendChild(btn);
+    });
+
+    details.appendChild(grid);
+    body.appendChild(details);
+  });
+
+  if (debugObjCountEl) {
+    debugObjCountEl.textContent = `OBJ: ${activeObjects.length}`;
+  }
+}
+
+initDebugMode();
+
 function animate(now) {
   requestAnimationFrame(animate);
 
@@ -5353,6 +5850,9 @@ function animate(now) {
     uiRefreshAccum = 0;
     updateUI();
     refreshShopLists();
+    if (IS_DEBUG_MODE && debugObjCountEl) {
+      debugObjCountEl.textContent = `OBJ: ${activeObjects.length}`;
+    }
   }
 
   saveAccum += dt;
