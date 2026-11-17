@@ -525,8 +525,11 @@ const COIN_TIERS = [
 // ============================================================================
 // 4. ゲーム状態・セーブデータ・アップグレード定義
 // ============================================================================
+const COIN_BUY_BATCH = 100;
+
 const DEFAULT_STATE = {
   coins: 120,
+  money: 100,
   lifetimeCoins: 0,
   vipChips: 0,
   jackpotPool: 5000,
@@ -557,12 +560,16 @@ function loadState() {
     const raw = localStorage.getItem('hyper_coin_pusher_3d_v1');
     if (!raw) return structuredClone(DEFAULT_STATE);
     const parsed = JSON.parse(raw);
-    return {
+    const merged = {
       ...structuredClone(DEFAULT_STATE),
       ...parsed,
       upgrades: { ...DEFAULT_STATE.upgrades, ...(parsed.upgrades || {}) },
       vipUpgrades: { ...DEFAULT_STATE.vipUpgrades, ...(parsed.vipUpgrades || {}) }
     };
+    merged.coins = Math.max(0, Math.floor(Number.isFinite(merged.coins) ? merged.coins : DEFAULT_STATE.coins));
+    merged.money = Math.max(0, Number.isFinite(merged.money) ? merged.money : DEFAULT_STATE.money);
+    merged.lifetimeCoins = Math.max(0, Math.floor(Number.isFinite(merged.lifetimeCoins) ? merged.lifetimeCoins : 0));
+    return merged;
   } catch {
     return structuredClone(DEFAULT_STATE);
   }
@@ -590,6 +597,10 @@ function getVipMultiplier() {
 
 function getBaseCoinValue() {
   return Math.max(1, getVipMultiplier());
+}
+
+function getCoinBuyCost() {
+  return COIN_BUY_BATCH * getBaseCoinValue();
 }
 
 function getMaxSlotStock() {
@@ -1829,7 +1840,8 @@ function spawnCoin({
   } else if (type === 'ingot') {
     obj.value = customValue ?? baseVal * 50;
   } else {
-    obj.value = customValue ?? baseVal;
+    // 投入するコインと獲得したコインの価値は常に等価 (1枚 = getBaseCoinValue())
+    obj.value = baseVal;
     if (obj.tierIdx !== tierIdx) {
       obj.tierIdx = tierIdx;
       obj.mesh.material = tierMaterials[tierIdx];
@@ -2088,7 +2100,6 @@ function buildTowerStructure(centerX = 0, centerZ = 2.8, initialLiftOffset = 0) 
       y: spawnY,
       z: centerZ + Math.sin(angle) * spiralRadius,
       type: 'coin',
-      customValue: getBaseCoinValue() * 3,
       exactPos: true,
       inTower: true,
       towerInitY: restY,
@@ -2105,13 +2116,22 @@ function buildTowerStructure(centerX = 0, centerZ = 2.8, initialLiftOffset = 0) 
 const popupContainer = document.getElementById('popup-container');
 const recentEarnings = []; // { time, amount }
 
-function recordEarning(amount) {
-  state.coins += amount;
-  state.lifetimeCoins += amount;
-  // ジャックポットプールにも一部蓄積！
-  const jpBoost = 1 + state.vipUpgrades.jackpotBoost * 0.5;
-  state.jackpotPool += amount * 0.15 * jpBoost;
+function recordMoneyEarning(amount, addToJackpot = true) {
+  state.money += amount;
+  if (addToJackpot) {
+    // ジャックポットプールにも一部蓄積！
+    const jpBoost = 1 + state.vipUpgrades.jackpotBoost * 0.5;
+    state.jackpotPool += amount * 0.15 * jpBoost;
+  }
   recentEarnings.push({ time: performance.now(), amount });
+}
+
+function recordCoinAcquisition(coinCount = 1) {
+  const coinVal = getBaseCoinValue();
+  const moneyGain = coinVal * coinCount;
+  state.lifetimeCoins += coinCount;
+  recordMoneyEarning(moneyGain, true);
+  return moneyGain;
 }
 
 function getCurrentCPS() {
@@ -2256,7 +2276,7 @@ function startNextSlotSpin() {
 
 function resolveSlotOutcome(outcome) {
   const slotMult = Math.pow(1.12, state.upgrades.slotMultiplier - 1);
-  const baseVal = getBaseCoinValue() * slotMult;
+  const baseVal = getBaseCoinValue();
 
   if (outcome === 'FEVER') {
     sfx.slotWin(true, 'FEVER');
@@ -2276,7 +2296,7 @@ function resolveSlotOutcome(outcome) {
     sfx.slotWin(false, 'ING');
     slotStatusEl.textContent = '💎 エメラルド×2 降臨!!';
     for (let i = -1; i <= 1; i += 2) {
-      spawnCoin({ x: i * 2.2, y: 2.8, z: -1.2, type: 'ingot', customValue: baseVal * 50 });
+      spawnCoin({ x: i * 2.2, y: 2.8, z: -1.2, type: 'ingot', customValue: baseVal * 50 * slotMult });
     }
   } else if (outcome === 'SHOWER') {
     sfx.slotWin(false, 'SHOWER');
@@ -2289,8 +2309,7 @@ function resolveSlotOutcome(outcome) {
           x: (Math.random() - 0.5) * 9.0,
           y: 2.8 + (i % 3) * 0.45,
           z: -1.4 + Math.random() * 4.2,
-          type: 'coin',
-          customValue: baseVal * 1.2
+          type: 'coin'
         });
       }, i * 55);
     }
@@ -2298,7 +2317,7 @@ function resolveSlotOutcome(outcome) {
     sfx.slotSmallWin();
     slotStatusEl.textContent = '✨ リーチ小当たり！コイン2枚補充';
     for (let i = 0; i < 2; i++) {
-      spawnCoin({ x: (i === 0 ? -1.5 : 1.5) + (Math.random() - 0.5) * 0.5, y: 2.6, z: -1.2, type: 'coin', customValue: baseVal });
+      spawnCoin({ x: (i === 0 ? -1.5 : 1.5) + (Math.random() - 0.5) * 0.5, y: 2.6, z: -1.2, type: 'coin' });
     }
   } else {
     sfx.slotMiss();
@@ -2422,20 +2441,20 @@ function applyRoulettePrize(prize) {
   const jp = state.jackpotPool;
   if (prize.type === 'GRAND') {
     const win = jp;
-    recordEarning(win);
+    recordMoneyEarning(win, false);
     state.jackpotPool = 5000 * getVipMultiplier();
-    rouletteResultEl.textContent = `🏆 GRAND JACKPOT!! +${formatNumber(win)} メダル獲得!!`;
+    rouletteResultEl.textContent = `🏆 GRAND JACKPOT!! +¥${formatNumber(win)} 獲得!!`;
     spawnFountain(45);
   } else if (prize.type === 'MAJOR') {
     const win = jp * 0.6;
-    recordEarning(win);
+    recordMoneyEarning(win, false);
     state.jackpotPool *= 0.5;
-    rouletteResultEl.textContent = `🎉 MAJOR JACKPOT!! +${formatNumber(win)} メダル獲得!!`;
+    rouletteResultEl.textContent = `🎉 MAJOR JACKPOT!! +¥${formatNumber(win)} 獲得!!`;
     spawnFountain(30);
   } else if (prize.type === 'MINI') {
     const win = jp * 0.3;
-    recordEarning(win);
-    rouletteResultEl.textContent = `✨ MINI JACKPOT!! +${formatNumber(win)} メダル獲得!!`;
+    recordMoneyEarning(win, false);
+    rouletteResultEl.textContent = `✨ MINI JACKPOT!! +¥${formatNumber(win)} 獲得!!`;
     spawnFountain(20);
   } else if (prize.type === 'TOWER') {
     rouletteResultEl.textContent = `🏰 巨大メダルタワー降臨!!`;
@@ -2475,6 +2494,7 @@ function spawnFountain(count) {
 // 11. コイン投入操作 & アクティブスキル
 // ============================================================================
 let lastManualDropTime = 0;
+let lastNoCoinWarnTime = 0;
 let isPointerDown = false;
 let pointerWorldX = 0;
 
@@ -2482,8 +2502,16 @@ function tryDropPlayerCoin(targetX = 0, isAuto = false) {
   const now = performance.now();
   if (!isAuto && now - lastManualDropTime < 110) return;
 
-  // FEVER中はコイン消費ゼロ！通常時は1枚消費（0枚の時は救済で無料投入可能）
-  if (feverTimeRemaining <= 0 && state.coins >= 1) {
+  // FEVER中はコイン消費ゼロ！通常時は所持コインを1枚消費（0枚の時は投入不可・購入ボタンで補充）
+  if (feverTimeRemaining <= 0) {
+    if (state.coins < 1) {
+      if (!isAuto && now - lastNoCoinWarnTime > 700) {
+        lastNoCoinWarnTime = now;
+        sfx.uiClick(0.75);
+        createFloatingPopup('⚠️ コイン不足！「+100枚購入」で補充しよう', window.innerWidth * 0.5, window.innerHeight * 0.32, '#f87171');
+      }
+      return;
+    }
     state.coins -= 1;
   }
 
@@ -2505,6 +2533,7 @@ function tryDropPlayerCoin(targetX = 0, isAuto = false) {
       standUp: true
     });
   }
+  updateUI();
 }
 
 // マウス/タッチ座標から投入X座標を計算
@@ -2621,8 +2650,8 @@ let cameraShakeIntensity = 0;
 
 document.getElementById('skill-shake').addEventListener('click', () => {
   const sk = skillCooldowns.shake;
-  if (sk.remain > 0 || state.coins < sk.cost) return;
-  state.coins -= sk.cost;
+  if (sk.remain > 0 || state.money < sk.cost) return;
+  state.money -= sk.cost;
   sk.remain = sk.max;
   updateUI();
   refreshShopLists();
@@ -2637,13 +2666,13 @@ document.getElementById('skill-shake').addEventListener('click', () => {
       o.body.velocity.z = Math.max(o.body.velocity.z, 1.8);
     }
   });
-  createFloatingPopup(`💥 台シェイク発動!! (-${sk.cost}🪙)`, window.innerWidth * 0.5, window.innerHeight * 0.5, '#f97316');
+  createFloatingPopup(`💥 台シェイク発動!! (-¥${formatNumber(sk.cost)})`, window.innerWidth * 0.5, window.innerHeight * 0.5, '#f97316');
 });
 
 document.getElementById('skill-magnet').addEventListener('click', () => {
   const sk = skillCooldowns.magnet;
-  if (sk.remain > 0 || state.coins < sk.cost) return;
-  state.coins -= sk.cost;
+  if (sk.remain > 0 || state.money < sk.cost) return;
+  state.money -= sk.cost;
   sk.remain = sk.max;
   updateUI();
   refreshShopLists();
@@ -2655,13 +2684,13 @@ document.getElementById('skill-magnet').addEventListener('click', () => {
       o.body.velocity.x *= 0.25; // 横落ちを防いで中央手前に集める！
     }
   });
-  createFloatingPopup(`🧲 グラビティ吸引!! (-${sk.cost}🪙)`, window.innerWidth * 0.5, window.innerHeight * 0.5, '#38bdf8');
+  createFloatingPopup(`🧲 グラビティ吸引!! (-¥${formatNumber(sk.cost)})`, window.innerWidth * 0.5, window.innerHeight * 0.5, '#38bdf8');
 });
 
 document.getElementById('skill-tower').addEventListener('click', () => {
   const sk = skillCooldowns.tower;
-  if (sk.remain > 0 || state.coins < sk.cost) return;
-  state.coins -= sk.cost;
+  if (sk.remain > 0 || state.money < sk.cost) return;
+  state.money -= sk.cost;
   sk.remain = sk.max;
   updateUI();
   refreshShopLists();
@@ -2669,9 +2698,56 @@ document.getElementById('skill-tower').addEventListener('click', () => {
 });
 
 // ============================================================================
-// 12. ショップUI・転生システム・ボタンイベント
+// 12. ショップUI・コイン購入・転生システム・ボタンイベント
 // ============================================================================
 const shopDomRefs = []; // { def, lvlStore, isVip, itemEl, lvlEl, effectEl, btnEl }
+const btnBuyCoins = document.getElementById('btn-buy-coins');
+const buyCoinsCostEl = document.getElementById('buy-coins-cost');
+
+function tryBuyCoins() {
+  const cost = getCoinBuyCost();
+  if (state.money < cost) return false;
+  state.money -= cost;
+  state.coins += COIN_BUY_BATCH;
+  sfx.buyUpgrade(false, holdBuyTickCount);
+  saveState();
+  refreshShopLists();
+  updateUI();
+  if (btnBuyCoins) {
+    const rect = btnBuyCoins.getBoundingClientRect();
+    createFloatingPopup(
+      `🪙 +${COIN_BUY_BATCH}枚 (-¥${formatNumber(cost)})`,
+      rect.left + rect.width * 0.5,
+      rect.bottom + 14,
+      '#34d399'
+    );
+  }
+  return true;
+}
+
+if (btnBuyCoins) {
+  btnBuyCoins.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || btnBuyCoins.disabled) return;
+    e.preventDefault();
+    stopHoldBuy();
+
+    if (!tryBuyCoins()) return;
+
+    holdBuyDelayTimer = setTimeout(() => {
+      holdBuyIntervalTimer = setInterval(() => {
+        holdBuyTickCount++;
+        const batchCount = holdBuyTickCount > 25 ? 3 : holdBuyTickCount > 10 ? 2 : 1;
+        for (let b = 0; b < batchCount; b++) {
+          if (!tryBuyCoins()) {
+            stopHoldBuy();
+            break;
+          }
+        }
+      }, 60);
+    }, 220);
+  });
+  btnBuyCoins.addEventListener('pointerleave', stopHoldBuy);
+}
 
 function initShopLists() {
   shopDomRefs.length = 0;
@@ -2689,13 +2765,14 @@ function tryBuyUpgrade(def, lvlStore, isVip) {
     if (state.vipChips < curCost) return false;
     state.vipChips -= curCost;
   } else {
-    if (state.coins < curCost) return false;
-    state.coins -= curCost;
+    if (state.money < curCost) return false;
+    state.money -= curCost;
   }
   lvlStore[def.id] = curLvl + 1;
   if (def.id === 'permMult') {
     const newTierIdx = getTierIndex();
     const newBaseVal = getBaseCoinValue();
+    const slotMult = Math.pow(1.12, (state.upgrades.slotMultiplier || 1) - 1);
     for (let i = 0; i < activeObjects.length; i++) {
       const o = activeObjects[i];
       if (o.type === 'coin') {
@@ -2703,7 +2780,11 @@ function tryBuyUpgrade(def, lvlStore, isVip) {
           o.tierIdx = newTierIdx;
           o.mesh.material = tierMaterials[newTierIdx];
         }
-        o.value = o.inTower ? newBaseVal * 3 : newBaseVal;
+        o.value = newBaseVal;
+      } else if (o.type === 'orb') {
+        o.value = newBaseVal * 25;
+      } else if (o.type === 'ingot') {
+        o.value = newBaseVal * 50 * slotMult;
       }
     }
     sfx.coinEvolve();
@@ -2797,18 +2878,18 @@ function refreshShopLists() {
     const lvl = lvlStore[def.id] || 0;
     const isMax = lvl >= def.maxLevel;
     const cost = getUpgradeCost(def, lvl);
-    const currency = isVip ? state.vipChips : state.coins;
+    const currency = isVip ? state.vipChips : state.money;
     const canAfford = !isMax && currency >= cost;
 
     itemEl.classList.toggle('can-afford', canAfford);
     lvlEl.textContent = `Lv.${lvl}${def.maxLevel < 900 ? '/' + def.maxLevel : ''}`;
     effectEl.textContent = def.effectText(lvl);
     btnEl.disabled = !canAfford;
-    btnEl.textContent = isMax ? 'MAX' : `${formatNumber(cost)} ${isVip ? 'VIP' : '🪙'}`;
+    btnEl.textContent = isMax ? 'MAX' : (isVip ? `${formatNumber(cost)} VIP` : `¥${formatNumber(cost)}`);
   }
 }
 
-// 転生で獲得可能なVIPチップ計算（1回の転生につき固定で 1 VIP 獲得）
+// 転生で獲得可能なVIPチップ計算（累計獲得コイン枚数が10,000枚以上で転生可能、1回の転生につき固定で 1 VIP 獲得）
 const PRESTIGE_REQUIRED_COINS = 10000;
 function calcPendingVipChips() {
   return state.lifetimeCoins >= PRESTIGE_REQUIRED_COINS ? 1 : 0;
@@ -2851,6 +2932,7 @@ function executePrestige() {
   state.vipChips += gain;
   const startCoins = 120 * Math.pow(5, state.vipUpgrades.startingCoins);
   state.coins = startCoins;
+  state.money = 0;
   state.lifetimeCoins = 0;
   state.orbsCollected = 0;
   state.jackpotPool = 5000 * getVipMultiplier();
@@ -2955,6 +3037,8 @@ if (resetModalOverlay) {
 // 13. UI更新ループ
 // ============================================================================
 const hudCoins = document.getElementById('hud-coins');
+const hudLifetimeCoins = document.getElementById('hud-lifetime-coins');
+const hudMoney = document.getElementById('hud-money');
 const hudCoinVal = document.getElementById('hud-coin-val');
 const hudCpsVal = document.getElementById('hud-cps-val');
 const hudCps = document.getElementById('hud-cps');
@@ -2979,16 +3063,31 @@ const orbDots = [
 function updateUI() {
   const baseValStr = formatNumber(getBaseCoinValue());
   const cpsStr = formatNumber(getCurrentCPS());
+  const buyCost = getCoinBuyCost();
+
   hudCoins.textContent = formatNumber(state.coins);
+  if (hudLifetimeCoins) {
+    hudLifetimeCoins.textContent = formatNumber(state.lifetimeCoins);
+  }
+  if (hudMoney) {
+    hudMoney.textContent = `¥${formatNumber(state.money)}`;
+  }
+  if (buyCoinsCostEl) {
+    buyCoinsCostEl.textContent = `¥${formatNumber(buyCost)}`;
+  }
+  if (btnBuyCoins) {
+    btnBuyCoins.disabled = state.money < buyCost;
+  }
+
   if (hudCpsVal && hudCoinVal) {
     hudCpsVal.textContent = cpsStr;
     hudCoinVal.textContent = baseValStr;
   } else {
-    hudCps.textContent = `獲得レート: ${cpsStr} /秒 | 1枚価値: ${baseValStr}`;
+    hudCps.textContent = `獲得: ¥${cpsStr}/秒 | 1枚価値: ¥${baseValStr}`;
   }
   hudVip.textContent = formatNumber(state.vipChips);
   hudVipMult.textContent = `永続倍率: x${formatNumber(getVipMultiplier())}`;
-  hudJackpot.textContent = formatNumber(state.jackpotPool);
+  hudJackpot.textContent = `¥${formatNumber(state.jackpotPool)}`;
 
   // オーブスロット表示
   for (let i = 0; i < 3; i++) {
@@ -3008,9 +3107,9 @@ function updateUI() {
   tierName.textContent = tier.name;
   tierSub.textContent = `VIPコイン価値 Lv.${state.vipUpgrades.permMult} (1Lv毎に進化＆価値1.5倍!)`;
 
-  // 転生カード更新
+  // 転生カード更新（累計獲得コイン枚数が条件）
   const gain = calcPendingVipChips();
-  presLifetime.textContent = `${formatNumber(state.lifetimeCoins)} / ${formatNumber(PRESTIGE_REQUIRED_COINS)}`;
+  presLifetime.textContent = `${formatNumber(state.lifetimeCoins)} / ${formatNumber(PRESTIGE_REQUIRED_COINS)} 枚`;
   presGain.textContent = `+${formatNumber(gain)} VIP`;
   if (presProgressFill) {
     const progPct = Math.min(100, Math.max(0, (state.lifetimeCoins / PRESTIGE_REQUIRED_COINS) * 100));
@@ -3021,7 +3120,7 @@ function updateUI() {
     btnPrestige.textContent = `👑 転生する (+${formatNumber(gain)} VIP)`;
   } else {
     const remain = Math.max(1, Math.ceil(PRESTIGE_REQUIRED_COINS - state.lifetimeCoins));
-    btnPrestige.textContent = `獲得 10,000 以上で転生可能 (あと ${formatNumber(remain)})`;
+    btnPrestige.textContent = `獲得 10,000 枚以上で転生可能 (あと ${formatNumber(remain)} 枚)`;
   }
 }
 
@@ -4848,7 +4947,7 @@ function animate(now) {
     }
   }
 
-  // 14.3 スキルクールダウン＆コイン残高チェック更新 (変化時のみDOM更新)
+  // 14.3 スキルクールダウン＆所持金チェック更新 (変化時のみDOM更新)
   for (let i = 0; i < skillList.length; i++) {
     const sk = skillList[i];
     if (sk.remain > 0) {
@@ -4861,11 +4960,11 @@ function animate(now) {
         sk.cdEl.classList.add('cooling');
       }
     } else {
-      const canAfford = state.coins >= sk.cost;
+      const canAfford = state.money >= sk.cost;
       if (sk.btn.disabled !== !canAfford) {
         sk.btn.disabled = !canAfford;
       }
-      const costText = `${formatNumber(sk.cost)} 🪙`;
+      const costText = `¥${formatNumber(sk.cost)}`;
       if (sk.lastText !== costText) {
         sk.lastText = costText;
         sk.cdEl.textContent = costText;
@@ -5026,7 +5125,7 @@ function animate(now) {
         if (obj.type === 'orb') {
           state.orbsCollected++;
           sfx.orbGet(state.orbsCollected);
-          recordEarning(obj.value);
+          recordMoneyEarning(obj.value);
           createFloatingPopup(`🔮 LUCKY ORB GET!! (${state.orbsCollected}/3)`, scr.x, scr.y, '#ff2a85');
           if (state.orbsCollected >= 3) {
             state.orbsCollected = 0;
@@ -5034,12 +5133,12 @@ function animate(now) {
           }
         } else if (obj.type === 'ingot') {
           sfx.coinScore(true);
-          recordEarning(obj.value);
-          createFloatingPopup(`💎 エメラルド +${formatNumber(obj.value)}!!`, scr.x, scr.y, '#34d399');
+          recordMoneyEarning(obj.value);
+          createFloatingPopup(`💎 エメラルド +¥${formatNumber(obj.value)}!!`, scr.x, scr.y, '#34d399');
         } else {
           sfx.coinScore(false);
-          recordEarning(obj.value);
-          createFloatingPopup(`+${formatNumber(obj.value)}`, scr.x, scr.y, '#ffd700');
+          const moneyGain = recordCoinAcquisition(1);
+          createFloatingPopup(`+¥${formatNumber(moneyGain)}`, scr.x, scr.y, '#ffd700');
         }
       } else {
         sfx.coinGutter();

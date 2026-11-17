@@ -80,10 +80,14 @@ body {
   background: rgba(14, 18, 34, 0.85);
   border: 1px solid rgba(255, 215, 0, 0.35);
   border-radius: 12px;
-  padding: 8px 14px;
-  min-width: 190px;
+  padding: 7px 12px;
+  min-width: 165px;
   backdrop-filter: blur(8px);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.stat-box.money-box {
+  border-color: rgba(52, 211, 153, 0.45);
 }
 
 .stat-box.vip-box {
@@ -97,16 +101,76 @@ body {
 }
 
 .stat-value {
-  font-size: 1.55rem;
+  font-size: 1.5rem;
   font-weight: 900;
   color: #ffd700;
   text-shadow: 0 0 12px rgba(255, 215, 0, 0.45);
   line-height: 1.2;
 }
 
+.stat-unit {
+  font-size: 0.85rem;
+  font-weight: 800;
+  margin-left: 3px;
+  color: #fde68a;
+}
+
+.money-box .stat-value {
+  color: #34d399;
+  text-shadow: 0 0 12px rgba(52, 211, 153, 0.45);
+}
+
 .vip-box .stat-value {
   color: #d896ff;
   text-shadow: 0 0 12px rgba(216, 150, 255, 0.45);
+}
+
+.coin-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.buy-coins-btn {
+  background: linear-gradient(180deg, #10b981, #059669);
+  color: #ffffff;
+  border: 1px solid rgba(167, 243, 208, 0.6);
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 0.72rem;
+  font-weight: 900;
+  line-height: 1.2;
+  cursor: pointer;
+  text-align: center;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.4);
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+
+.buy-coins-btn small {
+  display: block;
+  font-size: 0.68rem;
+  color: #fef08a;
+  font-weight: 800;
+}
+
+.buy-coins-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.7);
+}
+
+.buy-coins-btn:disabled {
+  background: #334155;
+  border-color: rgba(100, 116, 139, 0.35);
+  color: #94a3b8;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.buy-coins-btn:disabled small {
+  color: #64748b;
 }
 
 .stat-sub {
