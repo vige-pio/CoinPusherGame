@@ -682,7 +682,9 @@ class SoundSystem {
   }
 
   jackpotFanfare(prizeType = 'GRAND') {
-    if (prizeType === 'GRAND' || prizeType === 'MAJOR') {
+    if (prizeType === 'MISS_ORB2') {
+      this.slotMiss();
+    } else if (prizeType === 'GRAND') {
       // 超豪華ジャックポットファンファーレ（トランペット風和音＋ベル乱舞）
       const chords = [
         { notes: [523.25, 659.25, 783.99], t: 0.0, d: 0.16 },
@@ -851,6 +853,7 @@ const DEFAULT_STATE = {
   }
 };
 
+const MAX_BABEL_CHARGE = 10;      // バベルチャージ上限 (10で最大23段 = 207枚)
 let state = loadState();
 
 function loadState() {
@@ -867,7 +870,7 @@ function loadState() {
     merged.coins = Math.max(0, Math.floor(Number.isFinite(merged.coins) ? merged.coins : DEFAULT_STATE.coins));
     merged.money = Math.max(0, Number.isFinite(merged.money) ? merged.money : DEFAULT_STATE.money);
     merged.lifetimeCoins = Math.max(0, Math.floor(Number.isFinite(merged.lifetimeCoins) ? merged.lifetimeCoins : 0));
-    merged.babelCharge = Math.max(0, Math.floor(Number.isFinite(merged.babelCharge) ? merged.babelCharge : 0));
+    merged.babelCharge = Math.min(MAX_BABEL_CHARGE, Math.max(0, Math.floor(Number.isFinite(merged.babelCharge) ? merged.babelCharge : 0)));
     return merged;
   } catch {
     return structuredClone(DEFAULT_STATE);
@@ -883,9 +886,9 @@ function saveState() {
 }
 
 // 計算ヘルパー
-const TOWER_BASE_TURNS = 6;       // バベルチャージ0の時の基本タワー段数 (6段 = 54枚)
-const TOWER_TURNS_PER_CHARGE = 4; // バベルチャージ1つにつき増加する段数 (+4段 = +36枚)
-const TOWER_MAX_TURNS = 46;       // 物理タワーの最大段数上限 (46段 = 414枚)
+const TOWER_BASE_TURNS = 3;       // バベルチャージ0の時の基本タワー段数 (3段 = 27枚)
+const TOWER_TURNS_PER_CHARGE = 2; // バベルチャージ1つにつき増加する段数 (+2段 = +18枚)
+const TOWER_MAX_TURNS = 23;       // 物理タワーの最大段数上限 (23段 = 207枚)
 
 function getTowerTurnsForCharge(charge = state.babelCharge || 0) {
   const c = Math.max(0, Math.floor(charge));
@@ -1719,7 +1722,6 @@ bgDecorGroup.add(bgParticles);
 // 7. 動的オブジェクト管理 (薄型リアルメダル形状・刻印テクスチャ・重厚物理)
 // ============================================================================
 const activeObjects = []; // { mesh, body, type, value, tierIdx, radius, halfH, chackerChecked, stuckTimer }
-const MAX_ACTIVE_OBJECTS = 650;
 
 // 本物のメダルらしい薄型プロポーション (直径 1.10 に対して厚み 0.09)
 const COIN_RADIUS = 0.55;
@@ -2025,7 +2027,7 @@ function createDynamicObject(type, tierIdx) {
   }
 
   mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  mesh.receiveShadow = type !== 'coin';
 
   return {
     mesh,
@@ -2132,17 +2134,6 @@ function spawnCoin({
   towerInitY = null,
   towerBaseLayer = false
 } = {}) {
-  // オブジェクト上限を超える場合は最も古い通常コイン（タワー構成コイン以外を優先）を回収
-  if (activeObjects.length >= MAX_ACTIVE_OBJECTS) {
-    let oldIdx = activeObjects.findIndex((o) => o.type === 'coin' && !o.inTower);
-    if (oldIdx === -1) {
-      oldIdx = activeObjects.findIndex((o) => o.type === 'coin');
-    }
-    if (oldIdx !== -1) {
-      removeObjectAt(oldIdx);
-    }
-  }
-
   const tierIdx = getTierIndex();
   const baseVal = getBaseCoinValue();
   const pool = objectPools[type];
@@ -2596,13 +2587,14 @@ function startNextSlotSpin() {
 }
 
 function addBabelCharge(amount = 1, sourceLabel = '🏰 バベルチャージ') {
-  state.babelCharge = Math.max(0, (state.babelCharge || 0) + amount);
+  const prevCharge = state.babelCharge || 0;
+  state.babelCharge = Math.min(MAX_BABEL_CHARGE, Math.max(0, prevCharge + amount));
   const nextTurns = getTowerTurnsForCharge(state.babelCharge);
   const nextCoins = nextTurns * 9;
   sfx.babelChargeUp(state.babelCharge);
-  slotStatusEl.textContent = `🏰 バベルチャージ +${amount}!! (蓄積:${state.babelCharge} → 次回${nextTurns}段/${nextCoins}枚)`;
+  slotStatusEl.textContent = `🏰 バベルチャージ +${amount}!! (蓄積:${state.babelCharge}/${MAX_BABEL_CHARGE} → 次回${nextTurns}段/${nextCoins}枚)`;
   createFloatingPopup(
-    `${sourceLabel} +${amount}!! (計${state.babelCharge} / 次回${nextTurns}段)`,
+    `${sourceLabel} +${amount}!! (計${state.babelCharge}/${MAX_BABEL_CHARGE} / 次回${nextTurns}段)`,
     window.innerWidth * 0.5,
     window.innerHeight * 0.38,
     '#34d399'
@@ -2627,7 +2619,14 @@ function resolveSlotOutcome(outcome) {
     slotStatusEl.textContent = '🔮 ラッキーオーブ召喚当選!!';
     spawnCoin({ x: (Math.random() - 0.5) * 4, y: 2.8, z: -1.1, type: 'orb' });
   } else if (outcome === 'TOW') {
-    addBabelCharge(1, '🏰 バベルチャージ');
+    if ((state.babelCharge || 0) >= MAX_BABEL_CHARGE) {
+      sfx.slotWin(false, 'ORB');
+      slotStatusEl.textContent = `🔮 バベル上限(${MAX_BABEL_CHARGE})!! ラッキーオーブ召喚!!`;
+      spawnCoin({ x: (Math.random() - 0.5) * 4, y: 2.8, z: -1.1, type: 'orb' });
+      createFloatingPopup('🔮 バベルMAX変換 → オーブ召喚!!', window.innerWidth * 0.5, window.innerHeight * 0.38, '#ff2a85');
+    } else {
+      addBabelCharge(1, '🏰 バベルチャージ');
+    }
   } else if (outcome === 'ING') {
     sfx.slotWin(false, 'ING');
     slotStatusEl.textContent = '💎 エメラルド×2 降臨!!';
@@ -2677,12 +2676,12 @@ const wheelCtx = wheelCanvas.getContext('2d');
 const rouletteResultEl = document.getElementById('roulette-result');
 
 const WHEEL_WEDGES = [
-  { label: 'MINI JP (30%)', color: '#2563eb', type: 'MINI' },
+  { label: 'ハズレ (🔮×2)', color: '#475569', type: 'MISS_ORB2' },
   { label: '🏰 バベルタワー', color: '#059669', type: 'TOWER' },
-  { label: 'MAJOR JP (60%)', color: '#9333ea', type: 'MAJOR' },
+  { label: 'ハズレ (🔮×2)', color: '#334155', type: 'MISS_ORB2' },
   { label: 'SUPER FEVER', color: '#db2777', type: 'FEVER' },
   { label: '★ GRAND JP 100% ★', color: '#d97706', type: 'GRAND' },
-  { label: 'VIPチップ +2', color: '#4f46e5', type: 'VIP' }
+  { label: 'VIPチップ +1', color: '#4f46e5', type: 'VIP' }
 ];
 
 let wheelAngle = 0;
@@ -2785,17 +2784,11 @@ function applyRoulettePrize(prize) {
     state.jackpotPool = 5000 * getVipMultiplier();
     rouletteResultEl.textContent = `🏆 GRAND JACKPOT!! +¥${formatNumber(win)} 獲得!!`;
     spawnFountain(45);
-  } else if (prize.type === 'MAJOR') {
-    const win = jp * 0.6;
-    recordMoneyEarning(win, false);
-    state.jackpotPool *= 0.5;
-    rouletteResultEl.textContent = `🎉 MAJOR JACKPOT!! +¥${formatNumber(win)} 獲得!!`;
-    spawnFountain(30);
-  } else if (prize.type === 'MINI') {
-    const win = jp * 0.3;
-    recordMoneyEarning(win, false);
-    rouletteResultEl.textContent = `✨ MINI JACKPOT!! +¥${formatNumber(win)} 獲得!!`;
-    spawnFountain(20);
+  } else if (prize.type === 'MISS_ORB2') {
+    for (let i = -1; i <= 1; i += 2) {
+      spawnCoin({ x: i * 1.8 + (Math.random() - 0.5) * 0.4, y: 2.8, z: -1.1, type: 'orb' });
+    }
+    rouletteResultEl.textContent = `💨 ハズレ... 残念賞でラッキーオーブ×2 召喚!!`;
   } else if (prize.type === 'TOWER') {
     const consumedCharge = state.babelCharge || 0;
     const turns = getTowerTurnsForCharge(consumedCharge);
@@ -2816,8 +2809,8 @@ function applyRoulettePrize(prize) {
     updateSideGuards();
     rouletteResultEl.textContent = `🔥 SUPER FEVER +${dur}秒 発動!!`;
   } else if (prize.type === 'VIP') {
-    state.vipChips += 2;
-    rouletteResultEl.textContent = `👑 VIPチップ +2個 直接獲得!! (永続倍率UP!)`;
+    state.vipChips += 1;
+    rouletteResultEl.textContent = `👑 VIPチップ +1個 直接獲得!! (永続倍率UP!)`;
   }
 
   setTimeout(() => {
@@ -3041,6 +3034,10 @@ document.getElementById('skill-magnet').addEventListener('click', () => {
 document.getElementById('skill-tower').addEventListener('click', () => {
   const sk = skillCooldowns.tower;
   if (sk.remain > 0 || state.money < sk.cost) return;
+  if ((state.babelCharge || 0) >= MAX_BABEL_CHARGE) {
+    createFloatingPopup(`🏰 バベルチャージは上限(${MAX_BABEL_CHARGE})です！`, window.innerWidth * 0.5, window.innerHeight * 0.45, '#fbbf24');
+    return;
+  }
   state.money -= sk.cost;
   sk.remain = sk.max;
   addBabelCharge(1, '🏰 バベルチャージ注入');
@@ -3574,6 +3571,16 @@ const pinboardObjects = [];
 const deckObjects = [];
 const lowersBuffer = [];
 const highPtsBuffer = [];
+const highStackBuffer = [];
+
+// ステップC用 2D空間ハッシュグリッド（O(N^2)の下層探索をO(N)に削減）
+const GRID_CELL_SIZE = 1.7;
+const INV_GRID_CELL = 1 / GRID_CELL_SIZE;
+const GRID_MIN_X = -8.5;
+const GRID_MIN_Z = -5.5;
+const GRID_COLS = 11;
+const GRID_ROWS = 10;
+const supportGrid = Array.from({ length: GRID_COLS * GRID_ROWS }, () => []);
 
 const samplePtsPool = [];
 let samplePtsLen = 0;
@@ -4235,9 +4242,9 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
         if (Math.abs(dx) >= maxBoundR) continue;
 
         // バベル式螺旋タワーを構成しているメダル同士(A.inTower && B.inTower)は、
-        // 円周方向に密に重なり合って噛み合っているため水平反発させず、押し出しフラグのみ伝播する
+        // 円周方向に密に重なり合って噛み合っているため水平反発させず、初回イテレーションで押し出しフラグのみ伝播する
         if (A.inTower && B.inTower) {
-          if (A.pushed && dz > 0) {
+          if (iter === 0 && A.pushed && dz > 0) {
             B.pushed = true;
           }
           continue;
@@ -4626,15 +4633,21 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
     }
   }
 
-  // 2) 一般の高層スタック(stackLoad >= 2.5)の土台同士の摩擦結合
+  // 2) 一般の高層スタック(stackLoad >= 2.5)の土台同士の摩擦結合（該当オブジェクトのみ抽出してO(k^2)で処理）
+  highStackBuffer.length = 0;
+  for (let i = 0; i < m; i++) {
+    const o = deckObjects[i];
+    if ((o.stackLoad || 0) >= 2.5) {
+      highStackBuffer.push(o);
+    }
+  }
+  const hsLen = highStackBuffer.length;
   for (let pass = 0; pass < 3; pass++) {
-    for (let i = 0; i < m; i++) {
-      const A = deckObjects[i];
-      if ((A.stackLoad || 0) < 2.5) continue;
+    for (let i = 0; i < hsLen; i++) {
+      const A = highStackBuffer[i];
       const pa = A.body.position;
-      for (let j = i + 1; j < m; j++) {
-        const B = deckObjects[j];
-        if ((B.stackLoad || 0) < 2.5) continue;
+      for (let j = i + 1; j < hsLen; j++) {
+        const B = highStackBuffer[j];
         if (!A.pushed && !B.pushed) continue;
         if (A.stepDz <= 0.0005 && B.stepDz <= 0.0005) continue;
 
@@ -4683,6 +4696,10 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
     obj.normScale = Math.sqrt(1 + gx * gx + gz * gz);
   }
 
+  for (let g = 0; g < supportGrid.length; g++) {
+    supportGrid[g].length = 0;
+  }
+
   for (let i = 0; i < m; i++) {
     const A = deckObjects[i];
     const pa = A.body.position;
@@ -4709,40 +4726,56 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
       deckY = BED_TOP_Y;
     }
 
-    // 自分より下にあり水平方向に重なっている下層オブジェクト群を収集
+    // 自分より下にあり水平方向に重なっている下層オブジェクト群を空間グリッドから収集
     lowersBuffer.length = 0;
     const lowers = lowersBuffer;
-    const botA = pa.y - h;
-    const boundRA = A.type === 'ingot' ? 0.82 : r;
+    if (deckY > -100) {
+      const botA = pa.y - h;
+      const boundRA = A.type === 'ingot' ? 0.82 : r;
+      const rawCx = Math.floor((pa.x - GRID_MIN_X) * INV_GRID_CELL);
+      const cx = rawCx < 0 ? 0 : rawCx >= GRID_COLS ? GRID_COLS - 1 : rawCx;
+      const rawCz = Math.floor((pa.z - GRID_MIN_Z) * INV_GRID_CELL);
+      const cz = rawCz < 0 ? 0 : rawCz >= GRID_ROWS ? GRID_ROWS - 1 : rawCz;
+      const minGx = cx > 0 ? cx - 1 : 0;
+      const maxGx = cx < GRID_COLS - 1 ? cx + 1 : GRID_COLS - 1;
+      const minGz = cz > 0 ? cz - 1 : 0;
+      const maxGz = cz < GRID_ROWS - 1 ? cz + 1 : GRID_ROWS - 1;
 
-    for (let j = 0; j < i; j++) {
-      const B = deckObjects[j];
-      if (B.type === 'orb') continue; // オーブの上面への乗り上げはStep Bの3D球面滑り処理で解決済み
-      const pb = B.body.position;
-      const boundRB = B.type === 'ingot' ? 0.82 : B.radius;
-      const dx = pa.x - pb.x;
-      const dz = pa.z - pb.z;
-      const sumR = boundRA + boundRB;
-      if (Math.abs(dx) >= sumR || Math.abs(dz) >= sumR) continue;
-      const distXZ = Math.hypot(dx, dz);
-      if (distXZ >= sumR) continue;
+      for (let gz = minGz; gz <= maxGz; gz++) {
+        const rowOffset = gz * GRID_COLS;
+        for (let gx = minGx; gx <= maxGx; gx++) {
+          const cell = supportGrid[rowOffset + gx];
+          const cellLen = cell.length;
+          for (let j = 0; j < cellLen; j++) {
+            const B = cell[j];
+            const pb = B.body.position;
+            const boundRB = B.type === 'ingot' ? 0.82 : B.radius;
+            const dx = pa.x - pb.x;
+            const dz = pa.z - pb.z;
+            const sumR = boundRA + boundRB;
+            if (Math.abs(dx) >= sumR || Math.abs(dz) >= sumR) continue;
+            const distXZ = Math.hypot(dx, dz);
+            if (distXZ >= sumR) continue;
 
-      if (A.inTower && B.inTower) {
-        const dyRest = A.towerInitY - B.towerInitY;
-        if (dyRest >= COIN_HEIGHT * 0.55 && dyRest <= COIN_HEIGHT * 1.45) {
-          lowers.push(B);
+            if (A.inTower && B.inTower) {
+              const dyRest = A.towerInitY - B.towerInitY;
+              if (dyRest >= COIN_HEIGHT * 0.55 && dyRest <= COIN_HEIGHT * 1.45) {
+                lowers.push(B);
+              }
+              continue;
+            }
+
+            const topB = pb.y + B.halfH;
+            const minHalfH = Math.min(h, B.halfH);
+            // Aの底面(botA)がBの上面付近より下にある場合（＝横並びで側面同士が接している場合）は下層サポートに含めない！
+            if (botA < topB - minHalfH * 1.55 && pa.y <= pb.y + minHalfH * 0.25) continue;
+            // 同一層付近で外周がわずかに触れているだけのものは除外
+            if (pa.y - pb.y < (h + B.halfH) * 0.22 && distXZ > (r + B.radius) * 0.98) continue;
+
+            lowers.push(B);
+          }
         }
-        continue;
       }
-
-      const topB = pb.y + B.halfH;
-      const minHalfH = Math.min(h, B.halfH);
-      // Aの底面(botA)がBの上面付近より下にある場合（＝横並びで側面同士が接している場合）は下層サポートに含めない！
-      if (botA < topB - minHalfH * 1.55 && pa.y <= pb.y + minHalfH * 0.25) continue;
-      // 同一層付近で外周がわずかに触れているだけのものは除外
-      if (pa.y - pb.y < (h + B.halfH) * 0.22 && distXZ > (r + B.radius) * 0.98) continue;
-
-      lowers.push(B);
     }
 
     let supportY = -999;
@@ -5249,6 +5282,15 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
       } else if (A.type === 'orb') {
         A.body.angularVelocity.set(va.z / r, 0, -va.x / r);
       }
+    }
+
+    // 上層オブジェクトのサポート探索用に自身を空間グリッドへ登録（orbの上には乗らないため除外）
+    if (A.type !== 'orb') {
+      const regCxRaw = Math.floor((pa.x - GRID_MIN_X) * INV_GRID_CELL);
+      const regCx = regCxRaw < 0 ? 0 : regCxRaw >= GRID_COLS ? GRID_COLS - 1 : regCxRaw;
+      const regCzRaw = Math.floor((pa.z - GRID_MIN_Z) * INV_GRID_CELL);
+      const regCz = regCzRaw < 0 ? 0 : regCzRaw >= GRID_ROWS ? GRID_ROWS - 1 : regCzRaw;
+      supportGrid[regCz * GRID_COLS + regCx].push(A);
     }
   }
 
