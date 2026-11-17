@@ -26,95 +26,480 @@ function formatNumber(num) {
 }
 
 // ============================================================================
-// 2. Web Audio API プロシージャル効果音シンセサイザー
+// 2. Web Audio API プロシージャル効果音シンセサイザー (アーケード・メダルゲーム音響エンジン)
 // ============================================================================
 class SoundSystem {
   constructor() {
     this.enabled = true;
     this.ctx = null;
+    this.masterGain = null;
+    this.compressor = null;
+    this.noiseBuffer = null;
+
+    // スロットル＆コンボ管理タイマー
     this.lastCoinTime = 0;
+    this.lastAutoDropTime = 0;
+    this.lastPinHitTime = 0;
+    this.lastChackerBounceTime = 0;
+    this.lastDeckLandTime = 0;
+    this.lastGutterTime = 0;
+    this.scoreCombo = 0;
+    this.lastComboTime = 0;
+    this.feverBeatStep = 0;
   }
 
   init() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) this.ctx = new AudioCtx();
+      if (AudioCtx) {
+        this.ctx = new AudioCtx();
+        // 大量同時発音時にも音割れせず迫力を保つダイナミクスコンプレッサー
+        this.compressor = this.ctx.createDynamicsCompressor();
+        this.compressor.threshold.setValueAtTime(-15, this.ctx.currentTime);
+        this.compressor.knee.setValueAtTime(24, this.ctx.currentTime);
+        this.compressor.ratio.setValueAtTime(6, this.ctx.currentTime);
+        this.compressor.attack.setValueAtTime(0.003, this.ctx.currentTime);
+        this.compressor.release.setValueAtTime(0.18, this.ctx.currentTime);
+
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.setValueAtTime(0.85, this.ctx.currentTime);
+
+        this.compressor.connect(this.masterGain);
+        this.masterGain.connect(this.ctx.destination);
+
+        // 金属アタック・振動・蒸気音用のホワイトノイズバッファを事前生成 (GC負荷ゼロ)
+        const sampleRate = this.ctx.sampleRate;
+        const length = Math.floor(sampleRate * 0.6);
+        this.noiseBuffer = this.ctx.createBuffer(1, length, sampleRate);
+        const data = this.noiseBuffer.getChannelData(0);
+        for (let i = 0; i < length; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+      }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume();
     }
   }
 
-  playTone(freq, type = 'sine', duration = 0.12, gainVal = 0.12, slideFreq = null) {
+  get dest() {
+    return this.compressor || (this.ctx ? this.ctx.destination : null);
+  }
+
+  playTone(freq, type = 'sine', duration = 0.12, gainVal = 0.12, slideFreq = null, delaySec = 0, attackSec = 0.003) {
     if (!this.enabled) return;
     this.init();
     if (!this.ctx) return;
 
-    const now = this.ctx.currentTime;
+    const start = this.ctx.currentTime + Math.max(0, delaySec);
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.setValueAtTime(Math.max(20, freq), start);
     if (slideFreq) {
-      osc.frequency.exponentialRampToValueAtTime(slideFreq, now + duration);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideFreq), start + duration);
     }
 
-    gain.gain.setValueAtTime(gainVal, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(gainVal, start + Math.min(attackSec, duration * 0.3));
+    gain.gain.exponentialRampToValueAtTime(0.0008, start + duration);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + duration);
+    gain.connect(this.dest);
+    osc.start(start);
+    osc.stop(start + duration + 0.01);
   }
 
-  coinDrop() {
-    this.playTone(980 + Math.random() * 200, 'triangle', 0.07, 0.08, 1320);
+  // メダル特有の金属倍音（基音＋非整数次倍音＋アタッククリック）を合成するプロシージャル金属チャイム
+  playMetallicPing(baseFreq, duration = 0.11, gainVal = 0.09, delaySec = 0) {
+    if (!this.enabled) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const start = this.ctx.currentTime + Math.max(0, delaySec);
+    const dest = this.dest;
+
+    // 1) 基音 (Sine/Triangle)
+    const osc1 = this.ctx.createOscillator();
+    const g1 = this.ctx.createGain();
+    osc1.type = 'triangle';
+    osc1.frequency.setValueAtTime(baseFreq, start);
+    g1.gain.setValueAtTime(0.0001, start);
+    g1.gain.linearRampToValueAtTime(gainVal, start + 0.002);
+    g1.gain.exponentialRampToValueAtTime(0.0008, start + duration);
+    osc1.connect(g1);
+    g1.connect(dest);
+    osc1.start(start);
+    osc1.stop(start + duration + 0.01);
+
+    // 2) 金属非整数倍音 (x2.42) - 「チャリン！」の煌びやかな金属響き
+    const osc2 = this.ctx.createOscillator();
+    const g2 = this.ctx.createGain();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(baseFreq * 2.42, start);
+    const d2 = duration * 0.58;
+    g2.gain.setValueAtTime(0.0001, start);
+    g2.gain.linearRampToValueAtTime(gainVal * 0.52, start + 0.0015);
+    g2.gain.exponentialRampToValueAtTime(0.0008, start + d2);
+    osc2.connect(g2);
+    g2.connect(dest);
+    osc2.start(start);
+    osc2.stop(start + d2 + 0.01);
+
+    // 3) 超高域エッジ倍音 (x3.86)
+    const osc3 = this.ctx.createOscillator();
+    const g3 = this.ctx.createGain();
+    osc3.type = 'sine';
+    osc3.frequency.setValueAtTime(baseFreq * 3.86, start);
+    const d3 = duration * 0.28;
+    g3.gain.setValueAtTime(0.0001, start);
+    g3.gain.linearRampToValueAtTime(gainVal * 0.28, start + 0.001);
+    g3.gain.exponentialRampToValueAtTime(0.0008, start + d3);
+    osc3.connect(g3);
+    g3.connect(dest);
+    osc3.start(start);
+    osc3.stop(start + d3 + 0.01);
   }
 
+  // フィルタ付きノイズバースト（台シェイク・ハッチ開放・金属ジャラジャラ感の補強用）
+  playNoise(duration = 0.15, gainVal = 0.08, filterType = 'bandpass', freq = 1200, q = 1.5, slideFreq = null, delaySec = 0) {
+    if (!this.enabled) return;
+    this.init();
+    if (!this.ctx || !this.noiseBuffer) return;
+
+    const start = this.ctx.currentTime + Math.max(0, delaySec);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(Math.max(40, freq), start);
+    filter.Q.setValueAtTime(q, start);
+    if (slideFreq) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(40, slideFreq), start + duration);
+    }
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(gainVal, start + Math.min(0.008, duration * 0.25));
+    gain.gain.exponentialRampToValueAtTime(0.0008, start + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.dest);
+    src.start(start);
+    src.stop(start + Math.min(0.58, duration) + 0.01);
+  }
+
+  // 1) コイン投入音（手動投入は爽快なカキン！音、オート投入は耳に心地よい軽快なチャリン音）
+  coinDrop(isAuto = false) {
+    const now = performance.now();
+    if (isAuto) {
+      if (now - this.lastAutoDropTime < 75) return;
+      this.lastAutoDropTime = now;
+    }
+    const vol = isAuto ? 0.042 : 0.095;
+    const pitch = 1120 + Math.random() * 240;
+    this.playMetallicPing(pitch, 0.075, vol, 0);
+    this.playTone(pitch * 1.48, 'sine', 0.065, vol * 0.65, pitch * 1.82, 0.018);
+  }
+
+  // 2) ピンボードの釘（ピン）に当たった時の軽快なパチンコ/メダル釘音「チン♪」
+  pinHit(impactSpeed = 2.0) {
+    const now = performance.now();
+    if (now - this.lastPinHitTime < 34) return;
+    this.lastPinHitTime = now;
+    const speedFactor = Math.min(1.0, Math.max(0.25, impactSpeed / 5.5));
+    const freq = 2350 + Math.random() * 850;
+    this.playMetallicPing(freq, 0.048, 0.036 * speedFactor, 0);
+  }
+
+  // 3) チャッカーリングの縁に弾かれた時のネオンバンパー音
+  chackerBounce() {
+    const now = performance.now();
+    if (now - this.lastChackerBounceTime < 50) return;
+    this.lastChackerBounceTime = now;
+    this.playTone(540 + Math.random() * 80, 'triangle', 0.055, 0.05, 860, 0);
+  }
+
+  // 4) ピンボードから上段プッシャー上のメダル山に着地した時の「カチャッ」金属接触音
+  coinDeckLand() {
+    const now = performance.now();
+    if (now - this.lastDeckLandTime < 45) return;
+    this.lastDeckLandTime = now;
+    const freq = 1280 + Math.random() * 320;
+    this.playMetallicPing(freq, 0.052, 0.042, 0);
+  }
+
+  // 5) メダル＆エメラルド獲得音（連続獲得で音階が駆け上がるコンボ・エスカレーション付き！）
   coinScore(isBig = false) {
     const now = performance.now();
-    if (now - this.lastCoinTime < 40 && !isBig) return;
+    if (now - this.lastCoinTime < 28 && !isBig) return;
     this.lastCoinTime = now;
-    if (isBig) {
-      this.playTone(587.33, 'triangle', 0.18, 0.18, 1174.66);
-      setTimeout(() => this.playTone(880, 'sine', 0.25, 0.18, 1760), 70);
+
+    if (now - this.lastComboTime < 480) {
+      this.scoreCombo = Math.min(24, this.scoreCombo + 1);
     } else {
-      const base = 1100 + Math.random() * 350;
-      this.playTone(base, 'sine', 0.11, 0.09, base * 1.45);
+      this.scoreCombo = 0;
+    }
+    this.lastComboTime = now;
+
+    if (isBig) {
+      // エメラルド（高配当インゴット）獲得時：煌びやかなクリスタル和音アルペジオ
+      const crystalNotes = [783.99, 987.77, 1174.66, 1567.98, 2349.32];
+      crystalNotes.forEach((f, idx) => {
+        this.playMetallicPing(f, 0.22, 0.12, idx * 0.042);
+        this.playTone(f * 0.5, 'triangle', 0.18, 0.08, f, idx * 0.042);
+      });
+    } else {
+      // 通常メダル獲得時：コンボ数に応じて明るいペンタトニック音階を駆け上がる爽快チャリン音！
+      const scaleSemis = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31, 33, 36];
+      const step = scaleSemis[Math.min(scaleSemis.length - 1, Math.floor(this.scoreCombo * 0.7))];
+      const base = 987.77 * Math.pow(2, step / 12) + (Math.random() - 0.5) * 18;
+      this.playMetallicPing(base, 0.11, 0.085, 0);
+      this.playTone(base * 1.5, 'sine', 0.095, 0.06, base * 2.0, 0.016);
     }
   }
 
+  // 6) 横穴（ガター）へこぼれ落ちた時の控えめなロスト音
+  coinGutter() {
+    const now = performance.now();
+    if (now - this.lastGutterTime < 95) return;
+    this.lastGutterTime = now;
+    this.playTone(190 + Math.random() * 25, 'sine', 0.08, 0.038, 105, 0);
+  }
+
+  // 7) チャッカー通過音（アーケード特有の「キュイーン♪ピロリロリン！」）
   chackerPass() {
-    this.playTone(660, 'sine', 0.1, 0.14, 990);
-    setTimeout(() => this.playTone(990, 'sine', 0.14, 0.14, 1480), 60);
+    this.playTone(587.33, 'sine', 0.11, 0.12, 1760, 0);
+    const notes = [880, 1108.73, 1318.51, 1760];
+    notes.forEach((f, idx) => {
+      this.playMetallicPing(f, 0.13, 0.10, 0.04 + idx * 0.038);
+    });
   }
 
-  slotStop() {
-    this.playTone(440, 'square', 0.06, 0.08, 330);
+  // 8) スロット回転開始＆リール回転ティック＆停止＆リーチ演出
+  slotSpinStart() {
+    this.playTone(330, 'triangle', 0.09, 0.07, 660, 0);
+    this.playTone(440, 'sine', 0.10, 0.07, 880, 0.04);
   }
 
-  slotWin(isFever = false) {
-    const notes = isFever
-      ? [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98]
-      : [523.25, 659.25, 783.99, 1046.5];
+  slotTick() {
+    this.playTone(620 + Math.random() * 140, 'triangle', 0.028, 0.026, 780, 0);
+  }
+
+  slotStop(reelIdx = 0, isReach = false) {
+    const baseFreq = 420 + reelIdx * 85;
+    this.playTone(baseFreq, 'square', 0.065, 0.085, baseFreq * 0.72, 0);
+    this.playMetallicPing(baseFreq * 2, 0.06, 0.06, 0);
+
+    // 2リール目停止時に絵柄がテンパイ（リーチ！）していたら激アツリーチ音「キュイキュイーン!!」
+    if (reelIdx === 1 && isReach) {
+      this.slotReach();
+    }
+  }
+
+  slotReach() {
+    // ゲーセン特有の「キュイーン！ピロピロピロ〜ン！」リーチ警報チャイム
+    this.playTone(740, 'sawtooth', 0.14, 0.09, 1864.66, 0.04);
+    this.playTone(880, 'sine', 0.18, 0.12, 2093.0, 0.14);
+    const reachArp = [1046.5, 1318.5, 1567.98, 2093.0];
+    reachArp.forEach((f, i) => {
+      this.playMetallicPing(f, 0.14, 0.09, 0.22 + i * 0.045);
+    });
+  }
+
+  slotSmallWin() {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+      this.playMetallicPing(f, 0.15, 0.09, idx * 0.055);
+    });
+  }
+
+  slotMiss() {
+    this.playTone(370, 'triangle', 0.11, 0.055, 293.66, 0);
+    this.playTone(293.66, 'triangle', 0.16, 0.05, 196.0, 0.09);
+  }
+
+  slotWin(isFever = false, outcomeType = '') {
+    if (isFever || outcomeType === 'FEVER') {
+      // 777確変大当たり：ド派手なキュイーン警報＋ブラスファンファーレ和音！
+      this.playTone(659.25, 'sawtooth', 0.22, 0.11, 1975.53, 0);
+      this.playTone(880, 'sawtooth', 0.25, 0.11, 2637.02, 0.15);
+      const fanfare = [
+        { f: 523.25, t: 0.28, d: 0.14 },
+        { f: 659.25, t: 0.39, d: 0.14 },
+        { f: 783.99, t: 0.50, d: 0.14 },
+        { f: 1046.5, t: 0.62, d: 0.22 },
+        { f: 783.99, t: 0.80, d: 0.12 },
+        { f: 1046.5, t: 0.92, d: 0.45 },
+        { f: 1318.5, t: 0.92, d: 0.45 },
+        { f: 1567.98, t: 0.92, d: 0.45 }
+      ];
+      fanfare.forEach((n) => {
+        this.playTone(n.f, 'sawtooth', n.d, 0.085, null, n.t, 0.008);
+        this.playMetallicPing(n.f * 1.5, n.d * 0.9, 0.08, n.t);
+      });
+    } else {
+      const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+      notes.forEach((n, idx) => {
+        this.playTone(n, 'triangle', 0.20, 0.12, null, idx * 0.075);
+        this.playMetallicPing(n * 2, 0.16, 0.075, idx * 0.075);
+      });
+    }
+  }
+
+  // 9) FEVERモード中の軽快なユーロビート/アーケードシンセパルス（コイン雨と同期してワクワク感を演出）
+  feverBeat() {
+    const bassScale = [130.81, 261.63, 164.81, 329.63, 196.0, 392.0, 220.0, 440.0,
+                       146.83, 293.66, 174.61, 349.23, 196.0, 392.0, 246.94, 493.88];
+    const step = this.feverBeatStep % bassScale.length;
+    this.feverBeatStep++;
+    const freq = bassScale[step];
+    this.playTone(freq, 'triangle', 0.11, 0.042, freq * 0.98, 0);
+    if (step % 2 === 1) {
+      // 裏拍のハイハット＆キラメキ音
+      this.playNoise(0.035, 0.022, 'highpass', 5500, 1.2, null, 0);
+      this.playMetallicPing(freq * 4, 0.06, 0.028, 0);
+    }
+  }
+
+  // 10) コインシャワー・ファウンテン降臨時のキラキラ落下チャイム
+  coinRainDrop(idx = 0) {
+    const scale = [1046.5, 1174.66, 1318.51, 1567.98, 1760.0, 2093.0, 2349.32, 2637.02];
+    const f = scale[idx % scale.length];
+    this.playMetallicPing(f, 0.085, 0.055, 0);
+  }
+
+  // 11) ラッキーオーブ獲得音（1個目→2個目→3個目で期待感が段階的に高まる！）
+  orbGet(orbCount = 1) {
+    const pitchShift = Math.pow(2, ((orbCount - 1) * 2) / 12);
+    const notes = [587.33, 783.99, 987.77, 1174.66, 1567.98, 1975.53];
     notes.forEach((n, idx) => {
-      setTimeout(() => this.playTone(n, 'triangle', 0.22, 0.16), idx * 90);
+      const f = n * pitchShift;
+      this.playTone(f, 'sine', 0.24, 0.13, f * 1.02, idx * 0.068);
+      this.playMetallicPing(f * 1.5, 0.20, 0.09, idx * 0.068);
     });
   }
 
-  orbGet() {
-    [587.33, 783.99, 987.77, 1174.66, 1567.98].forEach((n, idx) => {
-      setTimeout(() => this.playTone(n, 'sine', 0.25, 0.18), idx * 80);
+  // 12) ジャックポットルーレット開始＆ホイール回転カチカチ音＆当選ファンファーレ
+  rouletteStart() {
+    const intro = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98];
+    intro.forEach((f, i) => {
+      this.playTone(f, 'sawtooth', 0.14, 0.08, f * 1.04, i * 0.055);
+      this.playMetallicPing(f * 2, 0.14, 0.07, i * 0.055);
     });
   }
 
+  rouletteTick(speedRatio = 0.5) {
+    const freq = 680 + speedRatio * 420;
+    const vol = 0.055 + (1 - speedRatio) * 0.045;
+    this.playTone(freq, 'triangle', 0.032, vol, freq * 0.65, 0);
+    this.playNoise(0.018, vol * 0.6, 'bandpass', 2400, 2.5, null, 0);
+  }
+
+  jackpotFanfare(prizeType = 'GRAND') {
+    if (prizeType === 'GRAND' || prizeType === 'MAJOR') {
+      // 超豪華ジャックポットファンファーレ（トランペット風和音＋ベル乱舞）
+      const chords = [
+        { notes: [523.25, 659.25, 783.99], t: 0.0, d: 0.16 },
+        { notes: [523.25, 659.25, 783.99], t: 0.18, d: 0.16 },
+        { notes: [523.25, 659.25, 783.99], t: 0.36, d: 0.16 },
+        { notes: [659.25, 830.61, 1046.5], t: 0.54, d: 0.34 },
+        { notes: [587.33, 739.99, 987.77], t: 0.92, d: 0.24 },
+        { notes: [523.25, 659.25, 783.99, 1046.5, 1567.98], t: 1.20, d: 0.65 }
+      ];
+      chords.forEach((c) => {
+        c.notes.forEach((f) => {
+          this.playTone(f, 'sawtooth', c.d, 0.065, null, c.t, 0.01);
+          this.playMetallicPing(f * 2, c.d * 0.85, 0.06, c.t);
+        });
+      });
+    } else {
+      this.slotWin(true);
+    }
+  }
+
+  // 13) コインタワー出現シーケンス（ハッチ開放→エレベーターせり上がり→降臨完了ファンファーレ）
+  towerHatchOpen() {
+    // 重厚な油圧ハッチ開放音＋重低音ゴゴゴ…
+    this.playTone(110, 'sawtooth', 0.45, 0.14, 42, 0);
+    this.playNoise(0.42, 0.09, 'lowpass', 650, 2.0, 140, 0);
+    this.playMetallicPing(440, 0.18, 0.08, 0.05);
+  }
+
+  towerRiseStart() {
+    // 下からバベルの塔がせり上がってくる上昇シンセ音（0.50秒）
+    this.playTone(165, 'sawtooth', 0.48, 0.10, 660, 0, 0.02);
+    this.playTone(330, 'triangle', 0.48, 0.09, 1320, 0, 0.02);
+    for (let i = 0; i < 6; i++) {
+      this.playMetallicPing(520 + i * 160, 0.09, 0.065, i * 0.075);
+    }
+  }
+
+  towerComplete() {
+    // せり上がり完了時のガシャン！ロック音＋威厳あるファンファーレ
+    this.playTone(95, 'sawtooth', 0.25, 0.16, 45, 0);
+    this.playNoise(0.18, 0.10, 'bandpass', 900, 1.8, 300, 0);
+    const chord = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    chord.forEach((f, i) => {
+      this.playTone(f, 'sawtooth', 0.35, 0.075, null, 0.04 + i * 0.045, 0.008);
+      this.playMetallicPing(f * 1.5, 0.28, 0.08, 0.04 + i * 0.045);
+    });
+  }
+
+  // 14) アクティブスキル（台シェイク＆グラビティ吸引）
   shake() {
-    this.playTone(130, 'sawtooth', 0.28, 0.22, 45);
+    // ドン！！という重低音衝撃＋台上のメダルが一斉にジャラジャラッと滑る金属残響
+    this.playTone(145, 'sawtooth', 0.32, 0.22, 38, 0);
+    this.playTone(85, 'sine', 0.36, 0.24, 28, 0);
+    this.playNoise(0.26, 0.14, 'bandpass', 850, 1.2, 220, 0);
+    for (let i = 0; i < 5; i++) {
+      this.playMetallicPing(1100 + Math.random() * 700, 0.08, 0.055, 0.03 + i * 0.032);
+    }
   }
 
-  buyUpgrade() {
-    this.playTone(520, 'triangle', 0.08, 0.12, 880);
+  magnetSkill() {
+    // SFグラビティ・トラクタービーム音（ギュイィィーン！）＋メダル引き寄せチャイム
+    this.playTone(180, 'sawtooth', 0.26, 0.11, 920, 0);
+    this.playTone(270, 'sine', 0.32, 0.12, 1380, 0.03);
+    for (let i = 0; i < 6; i++) {
+      this.playMetallicPing(880 + i * 180, 0.11, 0.065, 0.05 + i * 0.04);
+    }
+  }
+
+  // 15) ショップ購入音・コイン進化ファンファーレ・VIP転生・UIクリック
+  buyUpgrade(isVip = false, streak = 0) {
+    const pitchMult = Math.pow(2, Math.min(14, streak) / 18);
+    if (isVip) {
+      const b = 587.33 * pitchMult;
+      this.playMetallicPing(b, 0.12, 0.10, 0);
+      this.playMetallicPing(b * 1.25, 0.14, 0.10, 0.045);
+      this.playMetallicPing(b * 1.5, 0.18, 0.11, 0.09);
+    } else {
+      const b = 523.25 * pitchMult;
+      this.playTone(b, 'triangle', 0.075, 0.10, b * 1.5, 0);
+      this.playMetallicPing(b * 2, 0.085, 0.08, 0.025);
+    }
+  }
+
+  coinEvolve() {
+    const notes = [523.25, 659.25, 783.99, 987.77, 1318.51, 1567.98, 2093.0];
+    notes.forEach((f, i) => {
+      this.playMetallicPing(f, 0.22, 0.10, i * 0.05);
+      this.playTone(f * 0.5, 'triangle', 0.18, 0.08, null, i * 0.05);
+    });
+  }
+
+  prestigeFanfare() {
+    const notes = [440, 554.37, 659.25, 880, 1108.73, 1318.51, 1760];
+    notes.forEach((f, i) => {
+      this.playTone(f, 'sawtooth', 0.32, 0.085, null, i * 0.07, 0.01);
+      this.playMetallicPing(f * 1.5, 0.28, 0.09, i * 0.07);
+    });
+  }
+
+  uiClick(pitch = 1.0) {
+    this.playTone(720 * pitch, 'sine', 0.04, 0.055, 1080 * pitch, 0);
   }
 }
 
@@ -1662,7 +2047,7 @@ function startNextTowerHole() {
     }
   }
 
-  sfx.shake();
+  sfx.towerHatchOpen();
   slotStatusEl.textContent = '🕳️ タワー出現ハッチ開放中...';
   createFloatingPopup('🕳️ タワー出現ハッチ開放!!', window.innerWidth * 0.5, window.innerHeight * 0.42, '#38bdf8');
 }
@@ -1796,6 +2181,7 @@ function startNextSlotSpin() {
   slotStockEl.textContent = slotStock;
   slotSpinning = true;
   slotStatusEl.textContent = '🎰 抽選中...';
+  sfx.slotSpinStart();
 
   reelEls.forEach((r) => r.classList.add('spinning'));
 
@@ -1836,12 +2222,19 @@ function startNextSlotSpin() {
     finalReels = missPatterns[Math.floor(Math.random() * missPatterns.length)];
   }
 
+  const isReach = finalReels[0] === finalReels[1];
+
   const spinInterval = setInterval(() => {
+    let anySpinning = false;
     for (let i = 0; i < reelEls.length; i++) {
       const r = reelEls[i];
       if (r.classList.contains('spinning')) {
         r.textContent = REEL_SPIN_POOL[Math.floor(Math.random() * REEL_SPIN_POOL.length)];
+        anySpinning = true;
       }
+    }
+    if (anySpinning) {
+      sfx.slotTick();
     }
   }, 75);
 
@@ -1849,7 +2242,10 @@ function startNextSlotSpin() {
     setTimeout(() => {
       reelEls[idx].classList.remove('spinning');
       reelEls[idx].textContent = finalReels[idx];
-      sfx.slotStop();
+      sfx.slotStop(idx, isReach);
+      if (idx === 1 && isReach) {
+        slotStatusEl.textContent = `⚡ ${finalReels[0]}${finalReels[1]} リーチ!!`;
+      }
       if (idx === 2) {
         clearInterval(spinInterval);
         resolveSlotOutcome(outcome);
@@ -1863,31 +2259,32 @@ function resolveSlotOutcome(outcome) {
   const baseVal = getBaseCoinValue() * slotMult;
 
   if (outcome === 'FEVER') {
-    sfx.slotWin(true);
+    sfx.slotWin(true, 'FEVER');
     const dur = 20 + state.vipUpgrades.feverDuration * 4;
     feverTimeRemaining = Math.max(feverTimeRemaining, dur);
     updateSideGuards();
     slotStatusEl.textContent = `🔥 777大当たり!! FEVER ${dur}秒突入!!`;
     createFloatingPopup('🔥 777 SUPER FEVER!! 🔥', window.innerWidth * 0.5, window.innerHeight * 0.35, '#ff2a85');
   } else if (outcome === 'ORB') {
-    sfx.slotWin(false);
+    sfx.slotWin(false, 'ORB');
     slotStatusEl.textContent = '🔮 ラッキーオーブ召喚当選!!';
     spawnCoin({ x: (Math.random() - 0.5) * 4, y: 2.8, z: -1.1, type: 'orb' });
   } else if (outcome === 'TOW') {
     slotStatusEl.textContent = '🏰 メダルタワー建設当選!!';
     spawnCoinTower((Math.random() - 0.5) * 3.5, 2.8);
   } else if (outcome === 'ING') {
-    sfx.slotWin(false);
+    sfx.slotWin(false, 'ING');
     slotStatusEl.textContent = '💎 エメラルド×2 降臨!!';
     for (let i = -1; i <= 1; i += 2) {
       spawnCoin({ x: i * 2.2, y: 2.8, z: -1.2, type: 'ingot', customValue: baseVal * 50 });
     }
   } else if (outcome === 'SHOWER') {
-    sfx.slotWin(false);
+    sfx.slotWin(false, 'SHOWER');
     const count = 12;
     slotStatusEl.textContent = `🪙 コインシャワー (+${count}枚降臨)!!`;
     for (let i = 0; i < count; i++) {
       setTimeout(() => {
+        sfx.coinRainDrop(i);
         spawnCoin({
           x: (Math.random() - 0.5) * 9.0,
           y: 2.8 + (i % 3) * 0.45,
@@ -1898,11 +2295,13 @@ function resolveSlotOutcome(outcome) {
       }, i * 55);
     }
   } else if (outcome === 'SMALL') {
+    sfx.slotSmallWin();
     slotStatusEl.textContent = '✨ リーチ小当たり！コイン2枚補充';
     for (let i = 0; i < 2; i++) {
       spawnCoin({ x: (i === 0 ? -1.5 : 1.5) + (Math.random() - 0.5) * 0.5, y: 2.6, z: -1.2, type: 'coin', customValue: baseVal });
     }
   } else {
+    sfx.slotMiss();
     slotStatusEl.textContent = '💨 ハズレ... 次回に期待！';
   }
 
@@ -1976,6 +2375,7 @@ function triggerJackpotRoulette() {
   isRouletteActive = true;
   rouletteOverlay.classList.remove('hidden');
   rouletteResultEl.textContent = '運命のルーレット回転中...!!';
+  sfx.rouletteStart();
 
   // 既存のキャンバスピクセルサイズに合わせて描画
   if (wheelCanvas.width !== 320) {
@@ -1987,6 +2387,8 @@ function triggerJackpotRoulette() {
   const totalRotation = Math.PI * 2 * (6 + Math.random() * 4);
   const duration = 3400;
   const startTime = performance.now();
+  const arc = (Math.PI * 2) / WHEEL_WEDGES.length;
+  let lastTickWedge = -1;
 
   function animateWheel(now) {
     const t = Math.min(1, (now - startTime) / duration);
@@ -1995,11 +2397,17 @@ function triggerJackpotRoulette() {
     wheelAngle = startAngle + totalRotation * ease;
     drawWheel(wheelAngle);
 
+    // ポインターがウェッジ境界を跨ぐたびにリアルな「カチッ！」回転音を鳴らす
+    const curWedge = Math.floor(wheelAngle / arc);
+    if (curWedge !== lastTickWedge) {
+      lastTickWedge = curWedge;
+      sfx.rouletteTick(1 - t);
+    }
+
     if (t < 1) {
       requestAnimationFrame(animateWheel);
     } else {
       // 上部ポインター (角度 = -Math.PI / 2) が指しているウェッジを計算
-      const arc = (Math.PI * 2) / WHEEL_WEDGES.length;
       const norm = ((-Math.PI / 2 - wheelAngle) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
       const idx = Math.floor(norm / arc) % WHEEL_WEDGES.length;
       const prize = WHEEL_WEDGES[idx];
@@ -2010,7 +2418,7 @@ function triggerJackpotRoulette() {
 }
 
 function applyRoulettePrize(prize) {
-  sfx.slotWin(true);
+  sfx.jackpotFanfare(prize.type);
   const jp = state.jackpotPool;
   if (prize.type === 'GRAND') {
     const win = jp;
@@ -2052,6 +2460,7 @@ function applyRoulettePrize(prize) {
 function spawnFountain(count) {
   for (let i = 0; i < count; i++) {
     setTimeout(() => {
+      sfx.coinRainDrop(i);
       spawnCoin({
         x: (Math.random() - 0.5) * 9,
         y: 2.8 + (i % 4) * 0.4,
@@ -2079,7 +2488,7 @@ function tryDropPlayerCoin(targetX = 0, isAuto = false) {
   }
 
   if (!isAuto) lastManualDropTime = now;
-  sfx.coinDrop();
+  sfx.coinDrop(isAuto);
 
   const count = state.upgrades.multiDrop;
 
@@ -2194,6 +2603,7 @@ const skillAccBadgeEl = document.getElementById('skill-acc-badge');
 if (skillAccToggleBtn && skillCardEl) {
   skillAccToggleBtn.addEventListener('click', () => {
     const isCollapsed = skillCardEl.classList.toggle('collapsed');
+    sfx.uiClick(isCollapsed ? 0.88 : 1.12);
     if (skillAccBadgeEl) {
       skillAccBadgeEl.textContent = isCollapsed ? '▼ 開く' : '▲ 閉じる';
     }
@@ -2237,7 +2647,7 @@ document.getElementById('skill-magnet').addEventListener('click', () => {
   sk.remain = sk.max;
   updateUI();
   refreshShopLists();
-  sfx.slotWin(false);
+  sfx.magnetSkill();
   activeObjects.forEach((o) => {
     if (!o.inPinboard && o.body.position.y >= -0.2) {
       o.body.position.z += 0.55;
@@ -2296,8 +2706,10 @@ function tryBuyUpgrade(def, lvlStore, isVip) {
         o.value = o.inTower ? newBaseVal * 3 : newBaseVal;
       }
     }
+    sfx.coinEvolve();
+  } else {
+    sfx.buyUpgrade(isVip, holdBuyTickCount);
   }
-  sfx.buyUpgrade();
   updateSideGuards();
   saveState();
   refreshShopLists();
@@ -2411,6 +2823,7 @@ const btnPrestigeCancel = document.getElementById('btn-prestige-cancel');
 function openPrestigeModal() {
   const gain = calcPendingVipChips();
   if (gain <= 0) return;
+  sfx.uiClick(1.1);
   const startCoins = 120 * Math.pow(5, state.vipUpgrades.startingCoins);
   if (pmVipAfterEl) {
     pmVipAfterEl.textContent = `所持VIP: ${formatNumber(state.vipChips)} → ${formatNumber(state.vipChips + gain)}`;
@@ -2452,7 +2865,7 @@ function executePrestige() {
   saveState();
   initShopLists();
   updateUI();
-  sfx.slotWin(true);
+  sfx.prestigeFanfare();
   createFloatingPopup(`👑 カジノ転生完了!! +${gain} VIPチップ!`, window.innerWidth * 0.5, window.innerHeight * 0.4, '#e879f9');
 }
 
@@ -2461,11 +2874,15 @@ if (btnPrestigeConfirm) {
   btnPrestigeConfirm.addEventListener('click', executePrestige);
 }
 if (btnPrestigeCancel) {
-  btnPrestigeCancel.addEventListener('click', closePrestigeModal);
+  btnPrestigeCancel.addEventListener('click', () => {
+    sfx.uiClick(0.85);
+    closePrestigeModal();
+  });
 }
 if (prestigeModalOverlay) {
   prestigeModalOverlay.addEventListener('click', (e) => {
     if (e.target === prestigeModalOverlay) {
+      sfx.uiClick(0.85);
       closePrestigeModal();
     }
   });
@@ -2476,6 +2893,7 @@ const tabBtns = Array.from(document.querySelectorAll('.tab-btn'));
 const tabContents = Array.from(document.querySelectorAll('.tab-content'));
 tabBtns.forEach((btn) => {
   btn.addEventListener('click', () => {
+    sfx.uiClick(1.05);
     for (let i = 0; i < tabBtns.length; i++) tabBtns[i].classList.remove('active');
     for (let i = 0; i < tabContents.length; i++) tabContents[i].classList.remove('active');
     btn.classList.add('active');
@@ -2487,11 +2905,13 @@ tabBtns.forEach((btn) => {
 document.getElementById('btn-camera').addEventListener('click', (e) => {
   currentCamPreset = (currentCamPreset + 1) % CAMERA_PRESETS.length;
   applyCameraPreset(currentCamPreset);
+  sfx.uiClick(1.0);
   e.currentTarget.textContent = `🎥 視点: ${CAMERA_PRESETS[currentCamPreset].name}`;
 });
 
 document.getElementById('btn-sound').addEventListener('click', (e) => {
   sfx.enabled = !sfx.enabled;
+  if (sfx.enabled) sfx.uiClick(1.2);
   e.currentTarget.textContent = `🔊 音: ${sfx.enabled ? 'ON' : 'OFF'}`;
 });
 
@@ -2500,6 +2920,7 @@ const btnResetConfirm = document.getElementById('btn-reset-confirm');
 const btnResetCancel = document.getElementById('btn-reset-cancel');
 
 function openResetModal() {
+  sfx.uiClick(0.95);
   if (resetModalOverlay) {
     resetModalOverlay.classList.remove('hidden');
   }
@@ -2982,6 +3403,9 @@ function updatePinboardCoin(obj, subDt) {
 
       const vn = vel.x * nx + vel.y * ny;
       if (vn < 0) {
+        if (vn < -0.65) {
+          sfx.pinHit(-vn);
+        }
         const restitution = 0.16;
         vel.x -= (1 + restitution) * vn * nx;
         vel.y -= (1 + restitution) * vn * ny;
@@ -3024,6 +3448,9 @@ function updatePinboardCoin(obj, subDt) {
       const relVx = vel.x - chackerVx;
       const vn = relVx * nx + vel.y * ny;
       if (vn < 0) {
+        if (vn < -0.65) {
+          sfx.chackerBounce();
+        }
         const restitution = 0.26;
         vel.x -= (1 + restitution) * vn * nx;
         vel.y -= (1 + restitution) * vn * ny;
@@ -3171,6 +3598,7 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
       // 既存のメダルの上に自然に着地・うろこ状に重なるように合流させる！
       if (pos.y <= PUSHER_TOP_Y + 0.42) {
         obj.inPinboard = false;
+        sfx.coinDeckLand();
         const landingZ = SCRAPER_FRONT_Z + obj.radius + 0.08 + Math.random() * 0.24;
         let maxExistingTopY = PUSHER_TOP_Y;
         for (let k = 0; k < n; k++) {
@@ -4404,6 +4832,7 @@ function animate(now) {
     feverRainAccum += dt;
     if (feverRainAccum >= 0.16) {
       feverRainAccum = 0;
+      sfx.feverBeat();
       spawnCoin({
         x: (Math.random() - 0.5) * 9.5,
         y: 8.2,
@@ -4482,6 +4911,7 @@ function animate(now) {
         buildTowerStructure(towerSweep.targetX, towerSweep.targetZ, towerSweep.liftOffset);
         towerSweep.phase = 'RISE_TOWER';
         towerSweep.timer = 0.50;
+        sfx.towerRiseStart();
         slotStatusEl.textContent = '🏰 ハッチからコインタワー出現中...';
       }
     } else if (towerSweep.phase === 'RISE_TOWER') {
@@ -4502,7 +4932,7 @@ function animate(now) {
       }
 
       if (towerSweep.timer <= 0) {
-        sfx.slotWin(true);
+        sfx.towerComplete();
         slotStatusEl.textContent = '🏰 巨大メダルタワー出現完了!!';
         createFloatingPopup('🏰 巨大メダルタワー降臨!!', window.innerWidth * 0.5, window.innerHeight * 0.40, '#fde047');
         if (towerSweep.queue.length > 0) {
@@ -4594,8 +5024,8 @@ function animate(now) {
       if (isFrontWin) {
         const scr = projectToScreen(obj.mesh.position);
         if (obj.type === 'orb') {
-          sfx.orbGet();
           state.orbsCollected++;
+          sfx.orbGet(state.orbsCollected);
           recordEarning(obj.value);
           createFloatingPopup(`🔮 LUCKY ORB GET!! (${state.orbsCollected}/3)`, scr.x, scr.y, '#ff2a85');
           if (state.orbsCollected >= 3) {
@@ -4611,6 +5041,8 @@ function animate(now) {
           recordEarning(obj.value);
           createFloatingPopup(`+${formatNumber(obj.value)}`, scr.x, scr.y, '#ffd700');
         }
+      } else {
+        sfx.coinGutter();
       }
       removeObjectAt(i);
     }
