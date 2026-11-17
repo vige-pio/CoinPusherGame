@@ -419,7 +419,18 @@ class SoundSystem {
     }
   }
 
-  // 13) コインタワー出現シーケンス（ハッチ開放→エレベーターせり上がり→降臨完了ファンファーレ）
+  // 13) バベルチャージ蓄積＆コインタワー出現シーケンス（ハッチ開放→エレベーターせり上がり→降臨完了ファンファーレ）
+  babelChargeUp(chargeCount = 1) {
+    // チャージ数が貯まるほど音程が上がるパワフルなエネルギー充填アルペジオ
+    const pitchShift = Math.pow(2, Math.min(12, chargeCount - 1) / 18);
+    const notes = [440, 554.37, 659.25, 880, 1108.73];
+    notes.forEach((n, idx) => {
+      const f = n * pitchShift;
+      this.playTone(f, 'triangle', 0.16, 0.11, f * 1.06, idx * 0.055);
+      this.playMetallicPing(f * 2, 0.16, 0.085, idx * 0.055);
+    });
+  }
+
   towerHatchOpen() {
     // 重厚な油圧ハッチ開放音＋重低音ゴゴゴ…
     this.playTone(110, 'sawtooth', 0.45, 0.14, 42, 0);
@@ -427,12 +438,14 @@ class SoundSystem {
     this.playMetallicPing(440, 0.18, 0.08, 0.05);
   }
 
-  towerRiseStart() {
-    // 下からバベルの塔がせり上がってくる上昇シンセ音（0.50秒）
-    this.playTone(165, 'sawtooth', 0.48, 0.10, 660, 0, 0.02);
-    this.playTone(330, 'triangle', 0.48, 0.09, 1320, 0, 0.02);
-    for (let i = 0; i < 6; i++) {
-      this.playMetallicPing(520 + i * 160, 0.09, 0.065, i * 0.075);
+  towerRiseStart(turns = 10) {
+    // 下からバベルの塔がせり上がってくる上昇シンセ音（段数に応じて迫力アップ）
+    const dur = Math.min(1.05, Math.max(0.45, 0.35 + turns * 0.016));
+    this.playTone(150, 'sawtooth', dur, 0.10, 520 + Math.min(480, turns * 12), 0, 0.02);
+    this.playTone(300, 'triangle', dur, 0.09, 1040 + Math.min(960, turns * 24), 0, 0.02);
+    const steps = Math.min(10, Math.max(5, Math.floor(turns / 3)));
+    for (let i = 0; i < steps; i++) {
+      this.playMetallicPing(480 + i * 140, 0.09, 0.065, i * (dur / steps));
     }
   }
 
@@ -534,6 +547,7 @@ const DEFAULT_STATE = {
   vipChips: 0,
   jackpotPool: 5000,
   orbsCollected: 0,
+  babelCharge: 0,
   upgrades: {
     autoDrop: 0,
     pusherSpeed: 1,
@@ -569,6 +583,7 @@ function loadState() {
     merged.coins = Math.max(0, Math.floor(Number.isFinite(merged.coins) ? merged.coins : DEFAULT_STATE.coins));
     merged.money = Math.max(0, Number.isFinite(merged.money) ? merged.money : DEFAULT_STATE.money);
     merged.lifetimeCoins = Math.max(0, Math.floor(Number.isFinite(merged.lifetimeCoins) ? merged.lifetimeCoins : 0));
+    merged.babelCharge = Math.max(0, Math.floor(Number.isFinite(merged.babelCharge) ? merged.babelCharge : 0));
     return merged;
   } catch {
     return structuredClone(DEFAULT_STATE);
@@ -584,6 +599,20 @@ function saveState() {
 }
 
 // 計算ヘルパー
+const TOWER_BASE_TURNS = 6;       // バベルチャージ0の時の基本タワー段数 (6段 = 54枚)
+const TOWER_TURNS_PER_CHARGE = 4; // バベルチャージ1つにつき増加する段数 (+4段 = +36枚)
+const TOWER_MAX_TURNS = 46;       // 物理タワーの最大段数上限 (46段 = 414枚)
+
+function getTowerTurnsForCharge(charge = state.babelCharge || 0) {
+  const c = Math.max(0, Math.floor(charge));
+  return Math.min(TOWER_MAX_TURNS, TOWER_BASE_TURNS + c * TOWER_TURNS_PER_CHARGE);
+}
+
+function getTowerValueMultForCharge(charge = state.babelCharge || 0) {
+  const c = Math.max(0, Math.floor(charge));
+  const maxChargeForHeight = Math.floor((TOWER_MAX_TURNS - TOWER_BASE_TURNS) / TOWER_TURNS_PER_CHARGE);
+  return c > maxChargeForHeight ? 1 + (c - maxChargeForHeight) * 0.25 : 1;
+}
 function getTierIndex() {
   const lvl = state.vipUpgrades.permMult || 0;
   return Math.min(COIN_TIERS.length - 1, Math.max(0, lvl));
@@ -1406,7 +1435,7 @@ bgDecorGroup.add(bgParticles);
 // 7. 動的オブジェクト管理 (薄型リアルメダル形状・刻印テクスチャ・重厚物理)
 // ============================================================================
 const activeObjects = []; // { mesh, body, type, value, tierIdx, radius, halfH, chackerChecked, stuckTimer }
-const MAX_ACTIVE_OBJECTS = 420;
+const MAX_ACTIVE_OBJECTS = 650;
 
 // 本物のメダルらしい薄型プロポーション (直径 1.10 に対して厚み 0.09)
 const COIN_RADIUS = 0.55;
@@ -1840,8 +1869,8 @@ function spawnCoin({
   } else if (type === 'ingot') {
     obj.value = customValue ?? baseVal * 50;
   } else {
-    // 投入するコインと獲得したコインの価値は常に等価 (1枚 = getBaseCoinValue())
-    obj.value = baseVal;
+    // 投入するコインと獲得したコインの価値は常に等価 (1枚 = getBaseCoinValue()、高層タワーボーナス時はcustomValue反映)
+    obj.value = customValue ?? baseVal;
     if (obj.tierIdx !== tierIdx) {
       obj.tierIdx = tierIdx;
       obj.mesh.material = tierMaterials[tierIdx];
@@ -1915,6 +1944,7 @@ function spawnCoin({
     applyDeckCoinOrientation(obj, towerGradX, towerGradZ);
   }
 
+  mesh.visible = !(inTower && sy < BED_TOP_Y - 0.06);
   mesh.position.copy(body.position);
   mesh.quaternion.copy(body.quaternion);
   scene.add(mesh);
@@ -2022,9 +2052,13 @@ const towerSweep = {
   timer: 0,
   targetX: 0,
   targetZ: 2.8,
+  turns: TOWER_BASE_TURNS,
+  valueMult: 1,
+  initialLiftOffset: -1.90,
+  riseDuration: 0.50,
   holeScale: 0,
   liftOffset: 0,
-  queue: [] // [{ x, z }]
+  queue: [] // [{ x, z, turns, valueMult }]
 };
 
 function startNextTowerHole() {
@@ -2036,6 +2070,8 @@ function startNextTowerHole() {
   }
   towerSweep.targetX = next.x;
   towerSweep.targetZ = next.z;
+  towerSweep.turns = next.turns || TOWER_BASE_TURNS;
+  towerSweep.valueMult = next.valueMult || 1;
   towerSweep.phase = 'OPEN_HOLE';
   towerSweep.timer = 0.55;
   towerSweep.holeScale = 0.08;
@@ -2060,14 +2096,14 @@ function startNextTowerHole() {
   }
 
   sfx.towerHatchOpen();
-  slotStatusEl.textContent = '🕳️ タワー出現ハッチ開放中...';
-  createFloatingPopup('🕳️ タワー出現ハッチ開放!!', window.innerWidth * 0.5, window.innerHeight * 0.42, '#38bdf8');
+  slotStatusEl.textContent = `🕳️ ${towerSweep.turns}段タワー出現ハッチ開放中...`;
+  createFloatingPopup(`🕳️ ${towerSweep.turns}段タワーハッチ開放!!`, window.innerWidth * 0.5, window.innerHeight * 0.42, '#38bdf8');
 }
 
-function spawnCoinTower(centerX = 0, centerZ = 2.8) {
+function spawnCoinTower(centerX = 0, centerZ = 2.8, turns = TOWER_BASE_TURNS, valueMult = 1) {
   // 同時に2つ以上のタワーが出現しないよう、キューは常に単一タワーのみ保持する
   const clampedX = Math.max(-1.8, Math.min(1.8, centerX));
-  towerSweep.queue = [{ x: clampedX, z: centerZ }];
+  towerSweep.queue = [{ x: clampedX, z: centerZ, turns, valueMult }];
 
   if (towerSweep.phase === 'IDLE') {
     startNextTowerHole();
@@ -2076,11 +2112,11 @@ function spawnCoinTower(centerX = 0, centerZ = 2.8) {
 
 // 空いた穴の位置からコインタワーをテーブル面(BED_TOP_Y)に建設する関数
 // （中央に明確な空洞を持つ中空円筒構造：円周(半径0.95)に沿ってメダルをうろこ状に重ねながら螺旋状に巻き上げるバベルタワー）
-function buildTowerStructure(centerX = 0, centerZ = 2.8, initialLiftOffset = 0) {
-  const turns = 20; // 螺旋20周分（高くそびえ立つ中空バベルタワー）
+function buildTowerStructure(centerX = 0, centerZ = 2.8, initialLiftOffset = 0, turns = TOWER_BASE_TURNS, valueMult = 1) {
   const coinsPerTurn = 9; // 1周あたり9枚のメダルが円周上で重なり合いながら1段分上昇
   const spiralRadius = TOWER_SPIRAL_RADIUS; // メダル半径(0.55)より大きい円周半径にすることで、中央に直径約0.80の明確な空洞を設ける
   const totalCoins = turns * coinsPerTurn;
+  const customValue = valueMult > 1 ? getBaseCoinValue() * valueMult : null;
 
   for (let idx = 0; idx < totalCoins; idx++) {
     const turnProgress = idx / coinsPerTurn;
@@ -2100,6 +2136,7 @@ function buildTowerStructure(centerX = 0, centerZ = 2.8, initialLiftOffset = 0) 
       y: spawnY,
       z: centerZ + Math.sin(angle) * spiralRadius,
       type: 'coin',
+      customValue,
       exactPos: true,
       inTower: true,
       towerInitY: restY,
@@ -2217,21 +2254,21 @@ function startNextSlotSpin() {
   } else if (roll < 0.13 + orbBonus) {
     outcome = 'ORB'; // ORB召喚 (8% + α)
     finalReels = ['🔮', '🔮', '🔮'];
-  } else if (roll < 0.17 + orbBonus * 0.5) {
-    outcome = 'TOW'; // メダルタワー召喚 (4% + α)
+  } else if (roll < 0.25 + orbBonus * 0.5) {
+    outcome = 'TOW'; // バベルチャージ+1 (12% + α)
     finalReels = ['🏰', '🏰', '🏰'];
-  } else if (roll < 0.29 + orbBonus) {
-    outcome = 'ING'; // エメラルド召喚 (12% + α)
+  } else if (roll < 0.36 + orbBonus) {
+    outcome = 'ING'; // エメラルド召喚 (11% + α)
     finalReels = ['💎', '💎', '💎'];
-  } else if (roll < 0.47 + orbBonus) {
-    outcome = 'SHOWER'; // コインシャワー (18%)
+  } else if (roll < 0.52 + orbBonus) {
+    outcome = 'SHOWER'; // コインシャワー (16%)
     finalReels = ['🪙', '🪙', '🪙'];
-  } else if (roll < 0.70) {
-    // リーチ小当たり (23%)
+  } else if (roll < 0.72) {
+    // リーチ小当たり (20%)
     outcome = 'SMALL';
     finalReels = ['7', '7', '🪙'];
   } else {
-    // ハズレ (30%)
+    // ハズレ (28%)
     outcome = 'MISS';
     const missPatterns = [
       ['7', '🔮', '🪙'],
@@ -2274,6 +2311,22 @@ function startNextSlotSpin() {
   });
 }
 
+function addBabelCharge(amount = 1, sourceLabel = '🏰 バベルチャージ') {
+  state.babelCharge = Math.max(0, (state.babelCharge || 0) + amount);
+  const nextTurns = getTowerTurnsForCharge(state.babelCharge);
+  const nextCoins = nextTurns * 9;
+  sfx.babelChargeUp(state.babelCharge);
+  slotStatusEl.textContent = `🏰 バベルチャージ +${amount}!! (蓄積:${state.babelCharge} → 次回${nextTurns}段/${nextCoins}枚)`;
+  createFloatingPopup(
+    `${sourceLabel} +${amount}!! (計${state.babelCharge} / 次回${nextTurns}段)`,
+    window.innerWidth * 0.5,
+    window.innerHeight * 0.38,
+    '#34d399'
+  );
+  updateUI();
+  saveState();
+}
+
 function resolveSlotOutcome(outcome) {
   const slotMult = Math.pow(1.12, state.upgrades.slotMultiplier - 1);
   const baseVal = getBaseCoinValue();
@@ -2290,8 +2343,7 @@ function resolveSlotOutcome(outcome) {
     slotStatusEl.textContent = '🔮 ラッキーオーブ召喚当選!!';
     spawnCoin({ x: (Math.random() - 0.5) * 4, y: 2.8, z: -1.1, type: 'orb' });
   } else if (outcome === 'TOW') {
-    slotStatusEl.textContent = '🏰 メダルタワー建設当選!!';
-    spawnCoinTower((Math.random() - 0.5) * 3.5, 2.8);
+    addBabelCharge(1, '🏰 バベルチャージ');
   } else if (outcome === 'ING') {
     sfx.slotWin(false, 'ING');
     slotStatusEl.textContent = '💎 エメラルド×2 降臨!!';
@@ -2342,7 +2394,7 @@ const rouletteResultEl = document.getElementById('roulette-result');
 
 const WHEEL_WEDGES = [
   { label: 'MINI JP (30%)', color: '#2563eb', type: 'MINI' },
-  { label: 'TOWER + 50枚', color: '#059669', type: 'TOWER' },
+  { label: '🏰 バベルタワー', color: '#059669', type: 'TOWER' },
   { label: 'MAJOR JP (60%)', color: '#9333ea', type: 'MAJOR' },
   { label: 'SUPER FEVER', color: '#db2777', type: 'FEVER' },
   { label: '★ GRAND JP 100% ★', color: '#d97706', type: 'GRAND' },
@@ -2358,6 +2410,7 @@ function drawWheel(angle) {
   const r = cx - 10;
   wheelCtx.clearRect(0, 0, wheelCanvas.width, wheelCanvas.height);
 
+  const curTurns = getTowerTurnsForCharge(state.babelCharge || 0);
   const arc = (Math.PI * 2) / WHEEL_WEDGES.length;
   WHEEL_WEDGES.forEach((w, i) => {
     const start = angle + i * arc;
@@ -2372,13 +2425,14 @@ function drawWheel(angle) {
     wheelCtx.strokeStyle = '#fde047';
     wheelCtx.stroke();
 
+    const wedgeLabel = w.type === 'TOWER' ? `🏰 TOWER (${curTurns}段)` : w.label;
     wheelCtx.save();
     wheelCtx.translate(cx, cy);
     wheelCtx.rotate(start + arc / 2);
     wheelCtx.textAlign = 'right';
     wheelCtx.fillStyle = '#ffffff';
     wheelCtx.font = 'bold 13px sans-serif';
-    wheelCtx.fillText(w.label, r - 14, 5);
+    wheelCtx.fillText(wedgeLabel, r - 14, 5);
     wheelCtx.restore();
   });
 
@@ -2393,7 +2447,9 @@ function triggerJackpotRoulette() {
   if (isRouletteActive) return;
   isRouletteActive = true;
   rouletteOverlay.classList.remove('hidden');
-  rouletteResultEl.textContent = '運命のルーレット回転中...!!';
+  const curCharge = state.babelCharge || 0;
+  const curTurns = getTowerTurnsForCharge(curCharge);
+  rouletteResultEl.textContent = `運命のルーレット回転中...!! (TOWER当選時: ${curTurns}段 / チャージ×${curCharge})`;
   sfx.rouletteStart();
 
   // 既存のキャンバスピクセルサイズに合わせて描画
@@ -2457,8 +2513,19 @@ function applyRoulettePrize(prize) {
     rouletteResultEl.textContent = `✨ MINI JACKPOT!! +¥${formatNumber(win)} 獲得!!`;
     spawnFountain(20);
   } else if (prize.type === 'TOWER') {
-    rouletteResultEl.textContent = `🏰 巨大メダルタワー降臨!!`;
-    spawnCoinTower(0, 2.8);
+    const consumedCharge = state.babelCharge || 0;
+    const turns = getTowerTurnsForCharge(consumedCharge);
+    const valueMult = getTowerValueMultForCharge(consumedCharge);
+    const totalCoins = turns * 9;
+    state.babelCharge = 0;
+    saveState();
+    updateUI();
+    if (consumedCharge > 0) {
+      rouletteResultEl.textContent = `🏰 バベルチャージ×${consumedCharge}全解放!! ${turns}段タワー(${totalCoins}枚)降臨!!`;
+    } else {
+      rouletteResultEl.textContent = `🏰 ${turns}段メダルタワー(${totalCoins}枚)降臨!! (スロット🏰でさらに高層化!)`;
+    }
+    spawnCoinTower(0, 2.8, turns, valueMult);
   } else if (prize.type === 'FEVER') {
     const dur = 25 + state.vipUpgrades.feverDuration * 4;
     feverTimeRemaining += dur;
@@ -2692,9 +2759,8 @@ document.getElementById('skill-tower').addEventListener('click', () => {
   if (sk.remain > 0 || state.money < sk.cost) return;
   state.money -= sk.cost;
   sk.remain = sk.max;
-  updateUI();
+  addBabelCharge(1, '🏰 バベルチャージ注入');
   refreshShopLists();
-  spawnCoinTower((Math.random() - 0.5) * 3.0, 2.8);
 });
 
 // ============================================================================
@@ -2935,6 +3001,7 @@ function executePrestige() {
   state.money = 0;
   state.lifetimeCoins = 0;
   state.orbsCollected = 0;
+  state.babelCharge = 0;
   state.jackpotPool = 5000 * getVipMultiplier();
   state.upgrades = structuredClone(DEFAULT_STATE.upgrades);
 
@@ -3059,6 +3126,9 @@ const orbDots = [
   document.getElementById('orb-1'),
   document.getElementById('orb-2')
 ];
+const hudBabelCharge = document.getElementById('hud-babel-charge');
+const hudBabelPreview = document.getElementById('hud-babel-preview');
+const babelPipEls = Array.from(document.querySelectorAll('#babel-charge-pips .babel-pip'));
 
 function updateUI() {
   const baseValStr = formatNumber(getBaseCoinValue());
@@ -3093,6 +3163,22 @@ function updateUI() {
   for (let i = 0; i < 3; i++) {
     const dot = orbDots[i];
     if (dot) dot.classList.toggle('filled', i < state.orbsCollected);
+  }
+
+  // バベルチャージ表示
+  const curCharge = state.babelCharge || 0;
+  const nextTurns = getTowerTurnsForCharge(curCharge);
+  const nextCoins = nextTurns * 9;
+  const valMult = getTowerValueMultForCharge(curCharge);
+  if (hudBabelCharge) {
+    hudBabelCharge.textContent = formatNumber(curCharge);
+  }
+  for (let i = 0; i < babelPipEls.length; i++) {
+    babelPipEls[i].classList.toggle('filled', i < curCharge);
+  }
+  if (hudBabelPreview) {
+    const multTag = valMult > 1 ? ` (価値x${valMult.toFixed(2)})` : '';
+    hudBabelPreview.innerHTML = `JPルーレット当選時: <b>${nextTurns}段タワー (${nextCoins}枚)${multTag}</b> 出現`;
   }
 
   // スロット最大保留数表示
@@ -4329,7 +4415,7 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
       !overUpper &&
       !A.inHoleDrop &&
       pa.z <= FRONT_EDGE_Z &&
-      pa.y >= (A.inTower && towerSweep.phase === 'RISE_TOWER' ? -3.0 : -0.25) &&
+      pa.y >= (A.inTower && towerSweep.phase === 'RISE_TOWER' ? -10.0 : -0.25) &&
       Math.abs(pa.x) <= TABLE_HALF_W;
 
     let deckY = -999;
@@ -5006,19 +5092,24 @@ function animate(now) {
             removeObjectAt(i);
           }
         }
-        towerSweep.liftOffset = -1.90;
-        buildTowerStructure(towerSweep.targetX, towerSweep.targetZ, towerSweep.liftOffset);
+        const turns = towerSweep.turns || TOWER_BASE_TURNS;
+        const valueMult = towerSweep.valueMult || 1;
+        towerSweep.initialLiftOffset = -(turns * COIN_HEIGHT + 0.12);
+        towerSweep.liftOffset = towerSweep.initialLiftOffset;
+        towerSweep.riseDuration = Math.min(1.05, Math.max(0.45, 0.35 + turns * 0.016));
+        buildTowerStructure(towerSweep.targetX, towerSweep.targetZ, towerSweep.liftOffset, turns, valueMult);
         towerSweep.phase = 'RISE_TOWER';
-        towerSweep.timer = 0.50;
-        sfx.towerRiseStart();
-        slotStatusEl.textContent = '🏰 ハッチからコインタワー出現中...';
+        towerSweep.timer = towerSweep.riseDuration;
+        sfx.towerRiseStart(turns);
+        slotStatusEl.textContent = `🏰 ハッチから${turns}段コインタワー出現中...`;
       }
     } else if (towerSweep.phase === 'RISE_TOWER') {
       const prevLift = towerSweep.liftOffset;
       towerSweep.timer -= FIXED_DT;
-      const progress = 1 - Math.max(0, towerSweep.timer / 0.50);
+      const dur = towerSweep.riseDuration || 0.50;
+      const progress = 1 - Math.max(0, towerSweep.timer / dur);
       const ease = 1 - Math.pow(1 - progress, 3);
-      towerSweep.liftOffset = towerSweep.timer <= 0 ? 0 : -1.90 * (1 - ease);
+      towerSweep.liftOffset = towerSweep.timer <= 0 ? 0 : towerSweep.initialLiftOffset * (1 - ease);
       const deltaLift = towerSweep.liftOffset - prevLift;
       if (deltaLift !== 0) {
         for (let i = 0; i < activeObjects.length; i++) {
@@ -5026,14 +5117,20 @@ function animate(now) {
           if (o.inTower) {
             o.body.position.y += deltaLift;
             o.body.velocity.y = 0;
+            o.mesh.visible = o.body.position.y >= BED_TOP_Y - 0.06;
           }
         }
       }
 
       if (towerSweep.timer <= 0) {
+        for (let i = 0; i < activeObjects.length; i++) {
+          const o = activeObjects[i];
+          if (o.inTower) o.mesh.visible = true;
+        }
         sfx.towerComplete();
-        slotStatusEl.textContent = '🏰 巨大メダルタワー出現完了!!';
-        createFloatingPopup('🏰 巨大メダルタワー降臨!!', window.innerWidth * 0.5, window.innerHeight * 0.40, '#fde047');
+        const turns = towerSweep.turns || TOWER_BASE_TURNS;
+        slotStatusEl.textContent = `🏰 ${turns}段メダルタワー(${turns * 9}枚)出現完了!!`;
+        createFloatingPopup(`🏰 ${turns}段メダルタワー降臨!!`, window.innerWidth * 0.5, window.innerHeight * 0.40, '#fde047');
         if (towerSweep.queue.length > 0) {
           startNextTowerHole();
         } else {

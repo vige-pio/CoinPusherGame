@@ -379,6 +379,70 @@ body {
   min-height: 1.1em;
 }
 
+.babel-charge-box {
+  margin-top: 7px;
+  padding: 6px 8px;
+  background: linear-gradient(135deg, rgba(6, 78, 59, 0.55), rgba(15, 23, 42, 0.85));
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  border-radius: 8px;
+  box-shadow: inset 0 0 10px rgba(16, 185, 129, 0.15);
+}
+
+.babel-charge-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.73rem;
+  font-weight: 800;
+  color: #6ee7b7;
+}
+
+.babel-charge-badge {
+  background: rgba(16, 185, 129, 0.25);
+  border: 1px solid rgba(52, 211, 153, 0.6);
+  color: #ecfdf5;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 0.68rem;
+  font-weight: 900;
+}
+
+.babel-charge-badge b {
+  color: #fde047;
+  font-size: 0.78rem;
+}
+
+.babel-charge-pips {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 3px;
+  margin: 5px 0 4px;
+}
+
+.babel-pip {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  transition: all 0.25s ease;
+}
+
+.babel-pip.filled {
+  background: linear-gradient(90deg, #34d399, #fde047);
+  border-color: #fde047;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.85);
+}
+
+.babel-charge-sub {
+  font-size: 0.66rem;
+  color: #cbd5e1;
+  text-align: center;
+}
+
+.babel-charge-sub b {
+  color: #fde047;
+}
+
 .slot-legend {
   display: grid;
   grid-template-columns: 1fr 1fr;
