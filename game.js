@@ -539,6 +539,7 @@ const COIN_TIERS = [
   { name: 'コスミックメダル', color: 0xf472b6, emissive: 0x500724, metalness: 0.78, roughness: 0.20, css: '#f472b6' },
   { name: 'アンチマターメダル', color: 0xc084fc, emissive: 0x3b0764, metalness: 0.78, roughness: 0.20, css: '#c084fc' }
 ];
+const MAX_COIN_TIER_LEVEL = COIN_TIERS.length - 1;
 
 // ============================================================================
 // 4. ゲーム状態・セーブデータ・アップグレード定義
@@ -555,6 +556,7 @@ const DEFAULT_STATE = {
   babelCharge: 0,
   upgrades: {
     autoDrop: 0,
+    manualDropSpeed: 1,
     pusherSpeed: 1,
     pusherStroke: 1,
     slotMaxStock: 1,
@@ -590,6 +592,10 @@ function loadState() {
     merged.money = Math.max(0, Number.isFinite(merged.money) ? merged.money : DEFAULT_STATE.money);
     merged.lifetimeCoins = Math.max(0, Math.floor(Number.isFinite(merged.lifetimeCoins) ? merged.lifetimeCoins : 0));
     merged.babelCharge = Math.min(MAX_BABEL_CHARGE, Math.max(0, Math.floor(Number.isFinite(merged.babelCharge) ? merged.babelCharge : 0)));
+    merged.vipUpgrades.permMult = Math.min(
+      MAX_COIN_TIER_LEVEL,
+      Math.max(0, Math.floor(Number.isFinite(merged.vipUpgrades.permMult) ? merged.vipUpgrades.permMult : 0))
+    );
     return merged;
   } catch {
     return structuredClone(DEFAULT_STATE);
@@ -645,6 +651,18 @@ function getMaxSlotStock() {
 // アップグレードカタログ
 const CORE_UPGRADES = [
   {
+    id: 'manualDropSpeed',
+    name: '👆 長押し投入高速化',
+    desc: 'クリック押しっぱなしでのコイン連続投入間隔を短縮します',
+    baseCost: 25,
+    costScale: 1.65,
+    maxLevel: 20,
+    effectText: (lvl) => {
+      const ms = getManualDropIntervalMs(lvl);
+      return `間隔 ${(ms / 1000).toFixed(2)}秒 (${(1000 / ms).toFixed(1)} 回/秒)`;
+    }
+  },
+  {
     id: 'autoDrop',
     name: '🤖 オートドロッパー',
     desc: '自動で上部からコインを連続投入します',
@@ -656,11 +674,11 @@ const CORE_UPGRADES = [
   {
     id: 'multiDrop',
     name: '✨ マルチ投入ノズル',
-    desc: '1回のクリック・自動投入で同時に落ちる枚数を増加 (1枚コストで複数出現!)',
+    desc: '1回のクリック・自動投入で同時に投入する枚数を増加（枚数と同数のコインを消費）',
     baseCost: 250,
     costScale: 4.2,
     maxLevel: 8,
-    effectText: (lvl) => `同時 ${lvl} 枚出現`
+    effectText: (lvl) => `同時 ${lvl} 枚投入 (消費 ${lvl} 枚)`
   },
   {
     id: 'pusherSpeed',
@@ -679,15 +697,6 @@ const CORE_UPGRADES = [
     costScale: 2.1,
     maxLevel: 15,
     effectText: (lvl) => `ストローク +${((lvl - 1) * 0.12).toFixed(2)}m`
-  },
-  {
-    id: 'slotMaxStock',
-    name: '🔋 スロット保留上限拡張',
-    desc: 'デジタルスロットの保留ストック最大数を +5個 ずつ増やします',
-    baseCost: 75,
-    costScale: 1.85,
-    maxLevel: 19,
-    effectText: (lvl) => `最大保留 ${10 + (lvl - 1) * 5} 個`
   }
 ];
 
@@ -700,6 +709,15 @@ const GIMMICK_UPGRADES = [
     costScale: 1.95,
     maxLevel: 15,
     effectText: (lvl) => `横穴防御率: ${Math.min(90, lvl * 6)}%`
+  },
+  {
+    id: 'slotMaxStock',
+    name: '🔋 スロット保留上限拡張',
+    desc: 'デジタルスロットの保留ストック最大数を +5個 ずつ増やします',
+    baseCost: 75,
+    costScale: 1.85,
+    maxLevel: 19,
+    effectText: (lvl) => `最大保留 ${10 + (lvl - 1) * 5} 個`
   },
   {
     id: 'chackerWidth',
@@ -737,7 +755,7 @@ const VIP_UPGRADES = [
     desc: '全コインの獲得価値が永続的に 1.5倍 ずつ乗算増加（1Lv毎にメダルの色が進化！）',
     baseCost: 1,
     costScale: 1.0,
-    maxLevel: 100,
+    maxLevel: MAX_COIN_TIER_LEVEL,
     effectText: (lvl) => `乗算 x${Math.pow(1.5, lvl).toFixed(2)}`
   },
   {
@@ -777,6 +795,11 @@ function getAutoDropIntervalMs() {
   const lvl = state.upgrades.autoDrop;
   if (lvl <= 0) return Infinity;
   return Math.max(95, 1300 * Math.pow(0.89, lvl - 1));
+}
+
+function getManualDropIntervalMs(lvl = state.upgrades.manualDropSpeed) {
+  const safeLvl = Math.max(1, Math.floor(Number.isFinite(lvl) ? lvl : 1));
+  return Math.max(85, Math.round(650 * Math.pow(0.898, safeLvl - 1)));
 }
 
 // ============================================================================
@@ -2672,13 +2695,24 @@ let lastNoCoinWarnTime = 0;
 let isPointerDown = false;
 let pointerWorldX = 0;
 
-function tryDropPlayerCoin(targetX = 0, isAuto = false) {
+function tryDropPlayerCoin(targetX = 0, isAuto = false, isHold = false) {
   const now = performance.now();
-  if (!isAuto && now - lastManualDropTime < 110) return;
+  if (!isAuto) {
+    const holdIntervalMs = getManualDropIntervalMs();
+    const minIntervalMs = isHold ? holdIntervalMs : Math.min(110, holdIntervalMs);
+    if (now - lastManualDropTime < minIntervalMs) return;
+  }
 
-  // FEVER中はコイン消費ゼロ！通常時は所持コインを1枚消費（使い切ったら自動で100枚購入）
+  const requestedCount = Math.max(1, Math.floor(state.upgrades.multiDrop || 1));
+  let dropCount = requestedCount;
+
+  // FEVER中はコイン消費ゼロ！通常時は出現枚数と同数の所持コインを消費（不足時は自動で100枚購入）
   if (feverTimeRemaining <= 0) {
-    if (state.coins < 1 && !tryBuyCoins(true)) {
+    if (state.coins < requestedCount) {
+      tryBuyCoins(true);
+    }
+    dropCount = Math.min(requestedCount, state.coins);
+    if (dropCount <= 0) {
       if (!isAuto && now - lastNoCoinWarnTime > 700) {
         lastNoCoinWarnTime = now;
         sfx.uiClick(0.75);
@@ -2691,16 +2725,14 @@ function tryDropPlayerCoin(targetX = 0, isAuto = false) {
       }
       return;
     }
-    state.coins -= 1;
+    state.coins -= dropCount;
   }
 
   if (!isAuto) lastManualDropTime = now;
   sfx.coinDrop(isAuto);
 
-  const count = state.upgrades.multiDrop;
-
-  for (let i = 0; i < count; i++) {
-    const spreadX = count > 1 ? (i - (count - 1) / 2) * 0.85 : 0;
+  for (let i = 0; i < dropCount; i++) {
+    const spreadX = dropCount > 1 ? (i - (dropCount - 1) / 2) * 0.85 : 0;
     const x = Math.max(-5.2, Math.min(5.2, targetX + spreadX + (Math.random() - 0.5) * 0.25));
 
     // 通常コインをピンボードへ投入
@@ -2754,7 +2786,7 @@ container.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   isPointerDown = true;
   updatePointerWorldX(e.clientX, e.clientY);
-  tryDropPlayerCoin(pointerWorldX, false);
+  tryDropPlayerCoin(pointerWorldX, false, false);
 });
 
 window.addEventListener('pointermove', (e) => {
@@ -2779,6 +2811,12 @@ window.addEventListener('pointerup', (e) => {
   if (e.button === 0) {
     isPointerDown = false;
   }
+});
+
+window.addEventListener('pointercancel', () => {
+  isCameraDragging = false;
+  isPointerDown = false;
+  container.style.cursor = 'pointer';
 });
 
 window.addEventListener('blur', () => {
@@ -2806,7 +2844,7 @@ window.addEventListener('keydown', (e) => {
       return;
     }
     e.preventDefault();
-    tryDropPlayerCoin((Math.random() - 0.5) * 8, false);
+    tryDropPlayerCoin((Math.random() - 0.5) * 8, false, e.repeat);
   }
 });
 
@@ -5528,7 +5566,7 @@ function initDebugMode() {
           label: '✨ コインランク +1',
           cls: 'dbg-gold',
           action: () => {
-            state.vipUpgrades.permMult = Math.min(100, (state.vipUpgrades.permMult || 0) + 1);
+            state.vipUpgrades.permMult = Math.min(MAX_COIN_TIER_LEVEL, (state.vipUpgrades.permMult || 0) + 1);
             syncAllObjectValuesAndMaterials();
             sfx.coinEvolve();
             debugNotify(`コイン進化: ${COIN_TIERS[getTierIndex()].name}`, '#fde047');
@@ -5599,7 +5637,7 @@ function animate(now) {
 
   // 14.1 長押し連続投入 & オートドロッパー
   if (isPointerDown) {
-    tryDropPlayerCoin(pointerWorldX, false);
+    tryDropPlayerCoin(pointerWorldX, false, true);
   }
 
   const autoInterval = getAutoDropIntervalMs();
