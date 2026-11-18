@@ -703,8 +703,8 @@ class SoundSystem {
   }
 
   jackpotFanfare(prizeType = 'GRAND') {
-    if (prizeType === 'MISS_ORB2') {
-      this.slotMiss();
+    if (prizeType === 'ORB2' || prizeType === 'ORB3') {
+      this.slotWin(false, 'ORB');
     } else if (prizeType === 'GRAND') {
       // 超豪華ジャックポットファンファーレ（トランペット風和音＋ベル乱舞）
       const chords = [
@@ -2466,6 +2466,9 @@ function recordMoneyEarning(amount, addToJackpot = true) {
     state.jackpotPool += amount * 0.15 * jpBoost;
   }
   recentEarnings.push({ time: performance.now(), amount });
+  if (state.coins < 1 && state.money >= getCoinBuyCost()) {
+    tryBuyCoins(true);
+  }
 }
 
 function recordCoinAcquisition(coinCount = 1) {
@@ -2782,12 +2785,12 @@ const wheelCtx = wheelCanvas.getContext('2d');
 const rouletteResultEl = document.getElementById('roulette-result');
 
 const WHEEL_WEDGES = [
-  { label: 'ハズレ (🔮×2)', color: '#475569', type: 'MISS_ORB2' },
+  { label: '🔮 オーブ ×2', color: '#2563eb', type: 'ORB2' },
   { label: '🏰 バベルタワー', color: '#059669', type: 'TOWER' },
-  { label: 'ハズレ (🔮×2)', color: '#334155', type: 'MISS_ORB2' },
+  { label: '🔮 オーブ ×2', color: '#2563eb', type: 'ORB2' },
   { label: 'SUPER FEVER', color: '#db2777', type: 'FEVER' },
-  { label: '★ GRAND JP 100% ★', color: '#d97706', type: 'GRAND' },
-  { label: 'VIPチップ +1', color: '#4f46e5', type: 'VIP' }
+  { label: '🔮 オーブ ×3', color: '#7c3aed', type: 'ORB3' },
+  { label: '★ GRAND JP 100% ★', color: '#d97706', type: 'GRAND' }
 ];
 
 let wheelAngle = 0;
@@ -2909,11 +2912,19 @@ function applyRoulettePrize(prize) {
     state.jackpotPool = 5000 * getVipMultiplier();
     rouletteResultEl.textContent = `🏆 GRAND JACKPOT!! +¥${formatNumber(win)} 獲得!!`;
     spawnFountain(45);
-  } else if (prize.type === 'MISS_ORB2') {
-    for (let i = -1; i <= 1; i += 2) {
-      spawnCoin({ x: i * 1.8 + (Math.random() - 0.5) * 0.4, y: 2.8, z: -1.1, type: 'orb' });
+  } else if (prize.type === 'ORB2' || prize.type === 'ORB3') {
+    const count = prize.type === 'ORB3' ? 3 : 2;
+    const spread = count === 3 ? 2.1 : 1.8;
+    for (let i = 0; i < count; i++) {
+      const offset = count === 3 ? i - 1 : (i === 0 ? -1 : 1);
+      spawnCoin({
+        x: offset * spread + (Math.random() - 0.5) * 0.35,
+        y: 2.8,
+        z: -1.1,
+        type: 'orb'
+      });
     }
-    rouletteResultEl.textContent = `💨 ハズレ... 残念賞でラッキーオーブ×2 召喚!!`;
+    rouletteResultEl.textContent = `🔮 ラッキーオーブ×${count} 召喚!!`;
   } else if (prize.type === 'TOWER') {
     const consumedCharge = state.babelCharge || 0;
     const turns = getTowerTurnsForCharge(consumedCharge);
@@ -2932,9 +2943,6 @@ function applyRoulettePrize(prize) {
     const dur = 25 + state.vipUpgrades.feverDuration * 4;
     activateFeverMode(dur, true);
     rouletteResultEl.textContent = `🔥 SUPER FEVER +${dur}秒 発動!!`;
-  } else if (prize.type === 'VIP') {
-    state.vipChips += 1;
-    rouletteResultEl.textContent = `👑 VIPチップ +1個 直接獲得!! (永続倍率UP!)`;
   }
 
   setTimeout(() => {
@@ -2970,13 +2978,18 @@ function tryDropPlayerCoin(targetX = 0, isAuto = false) {
   const now = performance.now();
   if (!isAuto && now - lastManualDropTime < 110) return;
 
-  // FEVER中はコイン消費ゼロ！通常時は所持コインを1枚消費（0枚の時は投入不可・購入ボタンで補充）
+  // FEVER中はコイン消費ゼロ！通常時は所持コインを1枚消費（使い切ったら自動で100枚購入）
   if (feverTimeRemaining <= 0) {
-    if (state.coins < 1) {
+    if (state.coins < 1 && !tryBuyCoins(true)) {
       if (!isAuto && now - lastNoCoinWarnTime > 700) {
         lastNoCoinWarnTime = now;
         sfx.uiClick(0.75);
-        createFloatingPopup('⚠️ コイン不足！「+100枚購入」で補充しよう', window.innerWidth * 0.5, window.innerHeight * 0.32, '#f87171');
+        createFloatingPopup(
+          `⚠️ コイン・所持金不足！(100枚補充に ¥${formatNumber(getCoinBuyCost())} 必要)`,
+          window.innerWidth * 0.5,
+          window.innerHeight * 0.32,
+          '#f87171'
+        );
       }
       return;
     }
@@ -3000,6 +3013,9 @@ function tryDropPlayerCoin(targetX = 0, isAuto = false) {
       type: 'coin',
       standUp: true
     });
+  }
+  if (feverTimeRemaining <= 0 && state.coins < 1 && tryBuyCoins(true)) {
+    return;
   }
   updateUI();
 }
@@ -3187,19 +3203,22 @@ const shopDomRefs = []; // { def, lvlStore, isVip, itemEl, lvlEl, effectEl, btnE
 const btnBuyCoins = document.getElementById('btn-buy-coins');
 const buyCoinsCostEl = document.getElementById('buy-coins-cost');
 
-function tryBuyCoins() {
+function tryBuyCoins(isAutoBuy = false) {
   const cost = getCoinBuyCost();
   if (state.money < cost) return false;
   state.money -= cost;
   state.coins += COIN_BUY_BATCH;
-  sfx.buyUpgrade(false, holdBuyTickCount);
+  sfx.buyUpgrade(false, isAutoBuy ? 0 : holdBuyTickCount);
   saveState();
   refreshShopLists();
   updateUI();
   if (btnBuyCoins) {
     const rect = btnBuyCoins.getBoundingClientRect();
+    const label = isAutoBuy
+      ? `🪙 自動購入 +${COIN_BUY_BATCH}枚 (-¥${formatNumber(cost)})`
+      : `🪙 +${COIN_BUY_BATCH}枚 (-¥${formatNumber(cost)})`;
     createFloatingPopup(
-      `🪙 +${COIN_BUY_BATCH}枚 (-¥${formatNumber(cost)})`,
+      label,
       rect.left + rect.width * 0.5,
       rect.bottom + 14,
       '#34d399'
@@ -5748,8 +5767,8 @@ function initDebugMode() {
         { label: '🏆 GRAND JP (指定)', cls: 'dbg-gold', action: () => triggerJackpotRoulette('GRAND') },
         { label: '🏰 TOWER (指定)', cls: 'dbg-emerald', action: () => triggerJackpotRoulette('TOWER') },
         { label: '🔥 SUPER FEVER (指定)', cls: 'dbg-pink', action: () => triggerJackpotRoulette('FEVER') },
-        { label: '👑 VIPチップ +1 (指定)', cls: 'dbg-purple', action: () => triggerJackpotRoulette('VIP') },
-        { label: '💨 ハズレ🔮×2 (指定)', cls: '', action: () => triggerJackpotRoulette('MISS_ORB2') }
+        { label: '🔮 オーブ×3 (指定)', cls: 'dbg-purple', action: () => triggerJackpotRoulette('ORB3') },
+        { label: '🔮 オーブ×2 (指定)', cls: 'dbg-cyan', action: () => triggerJackpotRoulette('ORB2') }
       ]
     },
     {
