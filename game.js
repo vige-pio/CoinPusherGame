@@ -1589,9 +1589,9 @@ bgDecorGroup.add(bgParticles);
 // ============================================================================
 const activeObjects = []; // { mesh, body, type, value, tierIdx, radius, halfH, chackerChecked, stuckTimer }
 
-// 本物のメダルらしい薄型プロポーション (直径 1.10 に対して厚み 0.09)
+// 本物のメダルらしい重厚プロポーション (直径 1.10 に対して厚み 0.115)
 const COIN_RADIUS = 0.55;
-const COIN_HEIGHT = 0.09;
+const COIN_HEIGHT = 0.115;
 const ORB_RADIUS = 0.62;
 
 // メダル表面の刻印バンプ/模様テクスチャをプロシージャル生成
@@ -1922,6 +1922,7 @@ function createDynamicObject(type, tierIdx) {
     gradZ: 0,
     normScale: 1,
     stackLoad: 0,
+    frontResist: 1.0,
     supportCoins: [],
     slidingOnSlope: false,
     slideMomentumTimer: 0,
@@ -2085,6 +2086,7 @@ function spawnCoin({
   obj.gradZ = startGradZ;
   obj.normScale = 1;
   obj.stackLoad = 0;
+  obj.frontResist = 1.0;
   obj.supportCoins.length = 0;
   obj.slidingOnSlope = false;
   obj.slideMomentumTimer = slideMomentumTimer;
@@ -4292,6 +4294,59 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
   deckObjects.sort((a, b) => a.body.position.z - b.body.position.z);
   const m = deckObjects.length;
 
+  // 前方堆積抵抗 (frontResist) の事前計算パス：
+  // 手前(+Z)に積み上がったコイン群の重さ・底面摩擦・手前上りリップの登り抵抗を奥(-Z)側へ累積伝播させる。
+  // これにより「手前が重いほど真っ直ぐ前に進みにくく、抵抗の少ない両サイドへ逃げる」実機特有の挙動を再現する。
+  for (let i = 0; i < m; i++) {
+    const o = deckObjects[i];
+    const po = o.body.position;
+    if (o.inHoleDrop) {
+      o.frontResist = 0;
+      continue;
+    }
+    const baseR = o.inTower ? 18.0 : o.type === 'ingot' ? 3.8 : o.type === 'orb' ? 2.4 : 1.0;
+    let resist = baseR + (o.stackLoad || 0) * 1.25;
+    // 下段テーブル手前の上りリップ(FRONT_LIP)による「蓋」抵抗（エッジ直前で最大、落ちかけで減衰）
+    if (po.y < PUSHER_TOP_Y - 0.15 && po.z > FRONT_LIP_START_Z - o.radius * 0.45 && po.z < FRONT_EDGE_Z + 0.15) {
+      const lipStart = FRONT_LIP_START_Z - o.radius * 0.45;
+      const lipPeak = FRONT_EDGE_Z - 0.18;
+      let lipFactor = 0;
+      if (po.z <= lipPeak) {
+        lipFactor = Math.max(0, Math.min(1, (po.z - lipStart) / Math.max(0.1, lipPeak - lipStart)));
+      } else {
+        lipFactor = Math.max(0, 1 - (po.z - lipPeak) / 0.35);
+      }
+      resist += 2.6 * lipFactor * (1 + (o.stackLoad || 0) * 0.55);
+    }
+    o.frontResist = resist;
+  }
+  for (let i = m - 1; i >= 0; i--) {
+    const A = deckObjects[i];
+    if (A.inHoleDrop) continue;
+    const pa = A.body.position;
+    const maxLookZ = A.radius * 2.5 + 0.35;
+    let addedResist = 0;
+    for (let j = i + 1; j < m; j++) {
+      const B = deckObjects[j];
+      if (B.inHoleDrop) continue;
+      const pb = B.body.position;
+      const dz = pb.z - pa.z;
+      if (dz > maxLookZ) break;
+      if (Math.abs(pa.y - pb.y) > 0.65) continue;
+      const dx = pb.x - pa.x;
+      const sumR = A.radius + B.radius;
+      if (Math.abs(dx) >= sumR * 1.08) continue;
+      const distXZ = Math.hypot(dx, dz);
+      if (distXZ < sumR * 1.15 && distXZ > 0.001) {
+        const alignZ = dz / distXZ; // 正面にいるほど前方抵抗を強く受ける
+        if (alignZ > 0.22) {
+          addedResist += B.frontResist * alignZ * 0.48;
+        }
+      }
+    }
+    A.frontResist = Math.min(30.0, A.frontResist + addedResist);
+  }
+
   // タワー土台リングの中心座標 (towerCenterX, towerCenterZ) と土台枚数を事前計算（タワー側面で押したコインが左右へ回り込む挙動用）
   let towerCenterX = 0;
   let towerCenterZ = 0;
@@ -4513,10 +4568,27 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
             const shingleAllowOverlap = (A.radius + B.radius) * 0.42;
             if (overlapXZ > shingleAllowOverlap) {
               const excess = (overlapXZ - shingleAllowOverlap) * 0.85;
-              pa.x -= nx * excess * 0.14;
-              pb.x += nx * excess * 0.86;
-              pa.z -= nz * excess * 0.12;
-              pb.z += nz * excess * 0.88;
+              const onLower = pb.y < PUSHER_TOP_Y - 0.15;
+              const resistB = B.frontResist || 1.0;
+              const jam = onLower ? Math.min(0.65, Math.max(0, (resistB - 2.0) / (resistB + 5.5))) : 0;
+              const fwdZ = 0.88 * (1.0 - jam * 0.40);
+              const backZ = 1.0 - fwdZ;
+              pa.x -= nx * excess * (0.14 + jam * 0.28);
+              pb.x += nx * excess * (0.86 + jam * 0.24);
+              if (jam > 0.05) {
+                const outSign =
+                  Math.abs(pb.x) > 0.35
+                    ? Math.sign(pb.x)
+                    : Math.abs(nx) > 0.08
+                      ? Math.sign(nx)
+                      : (i + j) % 2 === 0
+                        ? 1
+                        : -1;
+                const openFactor = pb.z > currentSideGuardMaxZ ? 1.0 : 0.38;
+                pb.x += outSign * excess * jam * 0.34 * openFactor;
+              }
+              pa.z -= nz * excess * backZ;
+              pb.z += nz * excess * fwdZ;
             }
           }
           continue;
@@ -4533,19 +4605,23 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
           const massB = B.type === 'ingot' ? 4.5 : 1.0;
           const loadB = B.stackLoad || 0;
           const loadA = A.stackLoad || 0;
+          const onLowerDeck = pa.y < PUSHER_TOP_Y - 0.15;
 
           // プッシャー/スクレーパーによる圧縮時、またはピンボード・上段からの着地スライド時に、
           // 後ろのコイン(A)の先端が前のコイン(B)の背へ滑らかにせり上がる（うろこ重なり遷移）
+          // ※下段ではまず水平の押し合い・横逃げを優先し、逃げ場なく強く圧縮された時に乗り上がる
+          const pushClimbOverlap = onLowerDeck ? 0.0058 : 0.0034;
+          const pushClimbDzRatio = onLowerDeck ? 0.36 : 0.25;
           const canClimbShingle =
             iter === 0 &&
             !A.inTower &&
             !B.inTower &&
             A.type === 'coin' &&
             B.type === 'coin' &&
-            dz > (A.radius + B.radius) * 0.25 &&
+            dz > (A.radius + B.radius) * pushClimbDzRatio &&
             loadA < 0.85 &&
             loadB < 1.8 &&
-            ((A.pushed && overlapXZ > 0.0032) || (A.slideMomentumTimer > 0 && overlapXZ > 0.0018));
+            ((A.pushed && overlapXZ > pushClimbOverlap) || (A.slideMomentumTimer > 0 && overlapXZ > 0.0018));
 
           if (canClimbShingle) {
             const targetClimbY = pb.y + (A.halfH + B.halfH) * 0.66;
@@ -4612,8 +4688,46 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
               pb.x += nx * corr * 0.88;
               pa.z -= nz * corr * 0.08;
               pb.z += nz * corr * 0.92;
+            } else if (onLowerDeck) {
+              // 下段テーブル上：手前の堆積重量＋上りリップによる前方抵抗(frontResist)が高いほど
+              // まっすぐ前(+Z)に進みにくくなり、抵抗の少ない両サイド(±X)へくさび状に力が逃げる（実機準拠）
+              const resistB = B.frontResist || 1.0;
+              const jamRatio = Math.min(0.76, Math.max(0, (resistB - 1.5) / (resistB + 4.8)));
+              const baseForward = massA >= massB ? 0.86 : 0.70;
+              const forwardShare = baseForward * (1.0 - jamRatio * 0.54);
+              const backShare = 1.0 - forwardShare;
+
+              // 1) 接触法線(nx)に沿った自然な横押し分け（前方が詰まるほど横ズレを強める）
+              pa.x -= nx * corr * (0.24 + jamRatio * 0.56);
+              pb.x += nx * corr * (0.76 + jamRatio * 0.38);
+
+              // 2) 前方堆積によるポアソン的な側方逃げ（特にサイドガードより手前の開放エリアで顕著）
+              if (jamRatio > 0.05) {
+                const outSign =
+                  Math.abs(pb.x) > 0.35
+                    ? Math.sign(pb.x)
+                    : Math.abs(nx) > 0.10
+                      ? Math.sign(nx)
+                      : (i + j) % 2 === 0
+                        ? 1
+                        : -1;
+                const openSideMult = pb.z > currentSideGuardMaxZ ? 1.0 : 0.42;
+                const edgeOpenness = 0.45 + 0.55 * Math.min(1, Math.abs(pb.x) / (TABLE_HALF_W * 0.85));
+                const sideEscape = corr * jamRatio * openSideMult * edgeOpenness;
+                const aWedgeSign =
+                  Math.abs(nx) > 0.12
+                    ? -Math.sign(nx)
+                    : Math.abs(pa.x) > 0.35
+                      ? Math.sign(pa.x)
+                      : outSign;
+                pa.x += aWedgeSign * sideEscape * 0.46;
+                pb.x += outSign * sideEscape * 0.58;
+              }
+
+              pa.z -= nz * corr * backShare;
+              pb.z += nz * corr * forwardShare;
             } else {
-              // インゴットの重みも考慮した通常の前進配分
+              // 上段プッシャー上（左右固定壁あり）：インゴットの重みも考慮した通常の前進配分
               const forwardShare = massA >= massB ? 0.88 : 0.72;
               const backShare = 1.0 - forwardShare;
               pa.x -= nx * corr * (backShare * 2.2);
