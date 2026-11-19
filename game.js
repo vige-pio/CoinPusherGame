@@ -1065,12 +1065,51 @@ const backSideMat = new THREE.MeshStandardMaterial({
   metalness: 0.7,
   roughness: 0.3
 });
+// 上段盤面両側面のコインシャワー投入口（サイドシューター）
+const sideShooterGlowMats = [];
+const sideShooterFrameMat = new THREE.MeshStandardMaterial({
+  color: 0x1e293b,
+  metalness: 0.85,
+  roughness: 0.22
+});
 [-1, 1].forEach((dir) => {
   const wallX = dir * (TABLE_HALF_W + 0.45);
   const backSideMesh = new THREE.Mesh(backSideGeo, backSideMat);
   backSideMesh.position.set(wallX, 3.5, -2.9);
   scene.add(backSideMesh);
+
+  // 側面コイン投入口フレーム＆ネオンスリット（上段盤面の中央奥行き Z = -1.65 付近）
+  const shooterFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 0.42, 1.95),
+    sideShooterFrameMat
+  );
+  shooterFrame.position.set(dir * (TABLE_HALF_W - 0.02), PUSHER_TOP_Y + 2.05, -1.65);
+  scene.add(shooterFrame);
+
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.55,
+    metalness: 0.3,
+    roughness: 0.2
+  });
+  sideShooterGlowMats.push(glowMat);
+  const shooterSlit = new THREE.Mesh(
+    new THREE.BoxGeometry(0.06, 0.16, 1.68),
+    glowMat
+  );
+  shooterSlit.position.set(dir * (TABLE_HALF_W - 0.06), PUSHER_TOP_Y + 2.05, -1.65);
+  scene.add(shooterSlit);
 });
+
+function pulseSideShooter(side) {
+  const mat = sideShooterGlowMats[side < 0 ? 0 : 1];
+  if (!mat) return;
+  mat.emissiveIntensity = 2.6;
+  setTimeout(() => {
+    mat.emissiveIntensity = 0.55;
+  }, 140);
+}
 
 // 6.5 サイドガード拡張壁 (Z = +0.2 ~ +5.4 の横穴をアップグレードやFEVERに応じて塞ぐ！)
 let currentSideGuardMaxZ = 0.2;
@@ -1956,6 +1995,9 @@ function spawnCoin({
   x = 0,
   y = 8.2,
   z = -2.95,
+  vx = 0,
+  vy = 0,
+  vz = 0,
   type = 'coin', // 'coin' | 'orb' | 'ingot'
   standUp = false,
   customValue = null,
@@ -1964,7 +2006,10 @@ function spawnCoin({
   towerGradX = 0,
   towerGradZ = 0,
   towerInitY = null,
-  towerBaseLayer = false
+  towerBaseLayer = false,
+  initGradX = null,
+  initGradZ = null,
+  slideMomentumTimer = 0
 } = {}) {
   const tierIdx = getTierIndex();
   const baseVal = getBaseCoinValue();
@@ -2013,10 +2058,13 @@ function spawnCoin({
     body.quaternion.set(tempQuat.x, tempQuat.y, tempQuat.z, tempQuat.w);
     body.velocity.set((Math.random() - 0.5) * 0.85, -3.5, 0);
   } else {
-    // 水平にスポーン
+    // 水平にスポーン（初速指定があれば反映）
     body.quaternion.setFromEuler(0, initYaw, 0);
-    body.velocity.set(0, 0, 0);
+    body.velocity.set(vx, vy, vz);
   }
+
+  const startGradX = initGradX !== null ? initGradX : towerGradX;
+  const startGradZ = initGradZ !== null ? initGradZ : towerGradZ;
 
   obj.inPinboard = enterPinboard;
   obj.inHoleDrop = false;
@@ -2033,13 +2081,13 @@ function spawnCoin({
   obj.edgeDropping = false;
   obj.fallPitch = 0;
   obj.fallPitchVel = 0;
-  obj.gradX = towerGradX;
-  obj.gradZ = towerGradZ;
+  obj.gradX = startGradX;
+  obj.gradZ = startGradZ;
   obj.normScale = 1;
   obj.stackLoad = 0;
   obj.supportCoins.length = 0;
   obj.slidingOnSlope = false;
-  obj.slideMomentumTimer = 0;
+  obj.slideMomentumTimer = slideMomentumTimer;
   obj.orbSlopeGradX = 0;
   obj.orbSlopeGradZ = 0;
   obj.grounded = Boolean(exactPos);
@@ -2055,8 +2103,8 @@ function spawnCoin({
   obj.stuckTimer = 0;
   obj.spawnTime = performance.now();
 
-  if (inTower && (type === 'coin' || type === 'ingot')) {
-    applyDeckCoinOrientation(obj, towerGradX, towerGradZ);
+  if ((inTower || initGradX !== null || initGradZ !== null) && (type === 'coin' || type === 'ingot')) {
+    applyDeckCoinOrientation(obj, startGradX, startGradZ);
   }
 
   mesh.visible = !(inTower && sy < BED_TOP_Y - 0.06);
@@ -2570,13 +2618,37 @@ function resolveSlotOutcome(outcome) {
     for (let i = 0; i < count; i++) {
       setTimeout(() => {
         sfx.coinRainDrop(i);
+        const side = i % 2 === 0 ? -1 : 1; // 左(-1)・右(+1)の両側面から交互に投入
+        pulseSideShooter(side);
+
+        const pusherFrontZ = pusherBody.position.z + PUSHER_DEPTH / 2;
+        const minUpperZ = SCRAPER_FRONT_Z + COIN_RADIUS + 0.25;
+        const maxUpperZ = Math.max(minUpperZ + 0.25, Math.min(-0.85, pusherFrontZ - COIN_RADIUS - 0.35));
+        const sx = side * (TABLE_HALF_W - COIN_RADIUS - 0.04);
+        const sy = PUSHER_TOP_Y + 2.0 + (i % 3) * 0.14;
+        const sz = minUpperZ + Math.random() * (maxUpperZ - minUpperZ);
+
+        // 上段盤面の中央付近へ向けて弧を描いて挿入される初速を算出（重力 g = 64）
+        const targetX = (Math.random() - 0.5) * 4.2;
+        const vy = 3.8 + Math.random() * 1.8;
+        const landY = PUSHER_TOP_Y + 0.18;
+        const flightTime = (vy + Math.sqrt(vy * vy + 2 * 64 * Math.max(0.2, sy - landY))) / 64;
+        const vx = ((targetX - sx) / flightTime) * 0.88;
+        const vz = (Math.random() - 0.5) * 0.8;
+
         spawnCoin({
-          x: (Math.random() - 0.5) * 9.0,
-          y: 2.8 + (i % 3) * 0.45,
-          z: -1.4 + Math.random() * 4.2,
-          type: 'coin'
+          x: sx,
+          y: sy,
+          z: sz,
+          vx,
+          vy,
+          vz,
+          type: 'coin',
+          initGradX: side * 0.2,
+          initGradZ: 0,
+          slideMomentumTimer: 0.09
         });
-      }, i * 55);
+      }, i * 60);
     }
   } else if (outcome === 'SMALL') {
     sfx.slotSmallWin();
