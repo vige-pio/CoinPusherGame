@@ -2212,6 +2212,12 @@ function createDynamicObject(type, tierIdx) {
     towerBaseLayer: false,
     towerGradX: 0,
     towerGradZ: 0,
+    collapseCascadeTimer: 0,
+    collapseRelX: 0,
+    collapseRelY: 0,
+    collapseRelZ: 0,
+    collapseReleaseAngle: 0,
+    collapseHeightNorm: 0,
     yaw: 0,
     cosYaw: 1,
     sinYaw: 0,
@@ -2376,6 +2382,12 @@ function spawnCoin({
   obj.towerBaseLayer = Boolean(towerBaseLayer);
   obj.towerGradX = towerGradX;
   obj.towerGradZ = towerGradZ;
+  obj.collapseCascadeTimer = 0;
+  obj.collapseRelX = 0;
+  obj.collapseRelY = 0;
+  obj.collapseRelZ = 0;
+  obj.collapseReleaseAngle = 0;
+  obj.collapseHeightNorm = 0;
   obj.yaw = initYaw;
   obj.cosYaw = Math.cos(initYaw);
   obj.sinYaw = Math.sin(initYaw);
@@ -2440,6 +2452,7 @@ function clearActiveObjects() {
   towerSweep.phase = 'IDLE';
   towerSweep.queue = [];
   towerHoleGroup.visible = false;
+  resetTowerCollapse();
 }
 
 // 初期フィールドのコイン整列配置 (本物のメダルゲームのように薄く重厚に敷き詰める)
@@ -2539,6 +2552,34 @@ const towerSweep = {
   queue: [] // [{ x, z, turns, valueMult }]
 };
 
+// バベル式メダルタワーの一斉倒壊・雪崩崩落ステート
+const towerCollapse = {
+  active: false,
+  isTallTower: false,
+  pivotX: 0,
+  pivotY: BED_TOP_Y,
+  pivotZ: FRONT_EDGE_Z,
+  angle: 0,
+  angVel: 0,
+  dirX: 0,
+  dirZ: 1,
+  preLean: 0,
+  elapsed: 0
+};
+const towerCoinsBuffer = [];
+const tempCollapseAxis = new THREE.Vector3(1, 0, 0);
+
+function resetTowerCollapse() {
+  towerCollapse.active = false;
+  towerCollapse.isTallTower = false;
+  towerCollapse.angle = 0;
+  towerCollapse.angVel = 0;
+  towerCollapse.dirX = 0;
+  towerCollapse.dirZ = 1;
+  towerCollapse.preLean = 0;
+  towerCollapse.elapsed = 0;
+}
+
 function startNextTowerHole() {
   const next = towerSweep.queue.shift();
   if (!next) {
@@ -2591,6 +2632,7 @@ function spawnCoinTower(centerX = 0, centerZ = 2.8, turns = TOWER_BASE_TURNS, va
 // 空いた穴の位置からコインタワーをテーブル面(BED_TOP_Y)に建設する関数
 // （中央に明確な空洞を持つ中空円筒構造：円周(半径0.95)に沿ってメダルをうろこ状に重ねながら螺旋状に巻き上げるバベルタワー）
 function buildTowerStructure(centerX = 0, centerZ = 2.8, initialLiftOffset = 0, turns = TOWER_BASE_TURNS, valueMult = 1) {
+  resetTowerCollapse();
   const coinsPerTurn = 9; // 1周あたり9枚のメダルが円周上で重なり合いながら1段分上昇
   const spiralRadius = TOWER_SPIRAL_RADIUS; // メダル半径(0.55)より大きい円周半径にすることで、中央に直径約0.80の明確な空洞を設ける
   const totalCoins = turns * coinsPerTurn;
@@ -4499,6 +4541,9 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
     if (obj.slideMomentumTimer > 0) {
       obj.slideMomentumTimer = Math.max(0, obj.slideMomentumTimer - subDt);
     }
+    if (obj.collapseCascadeTimer > 0) {
+      obj.collapseCascadeTimer = Math.max(0, obj.collapseCascadeTimer - subDt);
+    }
 
     // タワー出現ハッチ開放中(OPEN_HOLE)に穴エリア内にある下段コインを穴の中へ吸い込んで落下させる
     if (towerSweep.phase === 'OPEN_HOLE' && pos.y < PUSHER_TOP_Y - 0.05) {
@@ -4548,6 +4593,13 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
         vel.z *= 0.976;
         if (Math.abs(vel.x) < 0.014) vel.x = 0;
         if (Math.abs(vel.z) < 0.014) vel.z = 0;
+      } else if (obj.collapseCascadeTimer > 0) {
+        // タワー一斉倒壊の雪崩中：急ブレーキをかけず、手前エッジへ一気に流れ落ちる慣性を維持
+        vel.x *= 0.968;
+        vel.z *= 0.968;
+        if (pos.y < PUSHER_TOP_Y - 0.15 && pos.z > FRONT_LIP_START_Z - 1.5) {
+          vel.z += 5.8 * subDt;
+        }
       } else if (obj.slidingOnSlope || obj.slideMomentumTimer > 0) {
         vel.x *= 0.78;
         vel.z *= 0.78;
@@ -4691,6 +4743,13 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
           if (iter === 0 && A.pushed && dz > 0) {
             B.pushed = true;
           }
+          continue;
+        }
+        // タワー一斉倒壊中：解放直後の雪崩メダルとまだ倒れ込み中のタワーメダルが異常に弾き合うのを防止
+        if (
+          towerCollapse.active &&
+          ((A.inTower && B.collapseCascadeTimer > 0) || (B.inTower && A.collapseCascadeTimer > 0))
+        ) {
           continue;
         }
 
@@ -5056,7 +5115,9 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
             const invMassSum = 1 / (effMassA + effMassB);
             const wA = effMassB * invMassSum;
             const wB = effMassA * invMassSum;
-            const corr = (overlapXZ - 0.0015) * 0.55;
+            const sepFactor =
+              A.collapseCascadeTimer > 0 && B.collapseCascadeTimer > 0 ? 0.24 : 0.55;
+            const corr = (overlapXZ - 0.0015) * sepFactor;
             pa.x -= nx * corr * wA;
             pb.x += nx * corr * wB;
             pa.z -= nz * corr * wA;
@@ -5094,44 +5155,46 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
   // ステップB.5: バベル式螺旋タワー土台リングおよび高層スタックの一体摩擦結合
   // 1) 螺旋タワーの土台1周分(y <= BED_TOP_Y + COIN_HEIGHT * 1.8)のメダルの一部が押された時、
   //    タワー全体の重厚な慣性・底面摩擦を考慮して土台リング全体を重々しく前進させる
-  let towerPushedCount = 0;
-  let towerDirectPusherCount = 0;
-  let towerSumDx = 0;
-  let towerSumDz = 0;
-  let towerMaxDz = 0;
-  for (let i = 0; i < m; i++) {
-    const o = deckObjects[i];
-    if (o.inTower && o.pushed && o.stepDz > 0.0002 && o.towerInitY <= BED_TOP_Y + COIN_HEIGHT * 2.2) {
-      towerPushedCount++;
-      if (o.directPusher) towerDirectPusherCount++;
-      towerSumDx += o.stepDx;
-      towerSumDz += o.stepDz;
-      if (o.stepDz > towerMaxDz) towerMaxDz = o.stepDz;
-    }
-  }
-  if (towerPushedCount > 0) {
-    // 土台全周(9枚)の摩擦抵抗で割り、少数のコインに押された時はほとんど動かず周囲のコインが横へ逸れ、
-    // 多数のコインが一斉に背面から押し込んだ時だけズシッと重厚に前進する
-    const effectiveBase = Math.max(7, towerBaseTotal);
-    const heavyScale =
-      towerDirectPusherCount > 0
-        ? 0.90
-        : Math.min(0.68, 0.25 + towerPushedCount * 0.09);
-    const baseDx = (towerSumDx / effectiveBase) * heavyScale * 0.55;
-    const baseDz =
-      towerDirectPusherCount > 0
-        ? towerMaxDz * 0.95
-        : (towerSumDz / effectiveBase) * heavyScale;
+  if (!towerCollapse.active) {
+    let towerPushedCount = 0;
+    let towerDirectPusherCount = 0;
+    let towerSumDx = 0;
+    let towerSumDz = 0;
+    let towerMaxDz = 0;
     for (let i = 0; i < m; i++) {
       const o = deckObjects[i];
-      if (o.inTower && o.towerInitY <= BED_TOP_Y + COIN_HEIGHT * 1.65) {
-        o.pushed = true;
-        const ddx = baseDx - o.stepDx;
-        const ddz = baseDz - o.stepDz;
-        o.body.position.x += ddx;
-        o.body.position.z += ddz;
-        o.stepDx += ddx;
-        o.stepDz += ddz;
+      if (o.inTower && o.pushed && o.stepDz > 0.0002 && o.towerInitY <= BED_TOP_Y + COIN_HEIGHT * 2.2) {
+        towerPushedCount++;
+        if (o.directPusher) towerDirectPusherCount++;
+        towerSumDx += o.stepDx;
+        towerSumDz += o.stepDz;
+        if (o.stepDz > towerMaxDz) towerMaxDz = o.stepDz;
+      }
+    }
+    if (towerPushedCount > 0) {
+      // 土台全周(9枚)の摩擦抵抗で割り、少数のコインに押された時はほとんど動かず周囲のコインが横へ逸れ、
+      // 多数のコインが一斉に背面から押し込んだ時だけズシッと重厚に前進する
+      const effectiveBase = Math.max(7, towerBaseTotal);
+      const heavyScale =
+        towerDirectPusherCount > 0
+          ? 0.90
+          : Math.min(0.68, 0.25 + towerPushedCount * 0.09);
+      const baseDx = (towerSumDx / effectiveBase) * heavyScale * 0.55;
+      const baseDz =
+        towerDirectPusherCount > 0
+          ? towerMaxDz * 0.95
+          : (towerSumDz / effectiveBase) * heavyScale;
+      for (let i = 0; i < m; i++) {
+        const o = deckObjects[i];
+        if (o.inTower && o.towerInitY <= BED_TOP_Y + COIN_HEIGHT * 1.65) {
+          o.pushed = true;
+          const ddx = baseDx - o.stepDx;
+          const ddz = baseDz - o.stepDz;
+          o.body.position.x += ddx;
+          o.body.position.z += ddz;
+          o.stepDx += ddx;
+          o.stepDz += ddz;
+        }
       }
     }
   }
@@ -5183,6 +5246,215 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
     }
   }
 
+  // ステップB.8: バベル式メダルタワーの一斉倒壊・雪崩崩落ソルバー
+  // 手前から少しずつ削れるのではなく、エッジ臨界点に達した瞬間にタワー全体が前傾倒壊し、
+  // 上段から土台奥側まで一気に雪崩のように崩れ落ちるリアルな物理挙動を実現する
+  towerCoinsBuffer.length = 0;
+  if (towerSweep.phase === 'IDLE') {
+    for (let i = 0; i < m; i++) {
+      const o = deckObjects[i];
+      if (o.inTower) {
+        towerCoinsBuffer.push(o);
+      }
+    }
+  }
+  const tcLen = towerCoinsBuffer.length;
+  if (tcLen === 0) {
+    if (towerCollapse.active || towerCollapse.preLean > 0 || towerCollapse.isTallTower) {
+      resetTowerCollapse();
+    }
+  } else if (!towerCollapse.active) {
+    let baseCount = 0;
+    let sumX = 0;
+    let sumZ = 0;
+    let frontZ = -Infinity;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let maxInitY = BED_TOP_Y;
+    for (let i = 0; i < tcLen; i++) {
+      const o = towerCoinsBuffer[i];
+      const po = o.body.position;
+      if (o.towerInitY > maxInitY) maxInitY = o.towerInitY;
+      if (o.towerBaseLayer || o.towerInitY <= BED_TOP_Y + COIN_HEIGHT * 1.8) {
+        sumX += po.x;
+        sumZ += po.z;
+        baseCount++;
+      }
+      if (po.z > frontZ) frontZ = po.z;
+      if (po.x < minX) minX = po.x;
+      if (po.x > maxX) maxX = po.x;
+    }
+
+    // 8段以上 (最上段の高さ >= 7.8段分) のみ一斉倒壊の対象とし、7段以下は手前から少しずつ自然に崩れる挙動にする
+    const isTall = maxInitY - BED_TOP_Y >= COIN_HEIGHT * 7.8;
+    towerCollapse.isTallTower = isTall;
+
+    if (isTall) {
+      if (baseCount === 0) {
+        for (let i = 0; i < tcLen; i++) {
+          sumX += towerCoinsBuffer[i].body.position.x;
+          sumZ += towerCoinsBuffer[i].body.position.z;
+        }
+        baseCount = tcLen;
+      }
+      const cx = sumX / baseCount;
+      const cz = sumZ / baseCount;
+
+      // 臨界点判定：一番手前のコインが大きくせり出して落ちるタイミングでタワー全体を一斉倒壊！
+      const triggerZ = FRONT_EDGE_Z + 0.45;
+      const hitFront = frontZ >= triggerZ;
+      const hitLeft = minX <= -(TABLE_HALF_W + 0.45);
+      const hitRight = maxX >= TABLE_HALF_W + 0.45;
+
+      if (hitFront || hitLeft || hitRight) {
+        let dirX = 0;
+        let dirZ = 1;
+        let pivotX = cx;
+        let pivotZ = Math.min(FRONT_EDGE_Z - 0.04, cz + TOWER_SPIRAL_RADIUS * 0.55);
+
+        if (hitFront) {
+          // 基本は手前(+Z)へ倒壊しつつ、わずかな左右傾き揺らぎを付与
+          dirX = (Math.random() - 0.5) * 0.22;
+          dirZ = 1.0;
+        } else if (hitLeft) {
+          dirX = -0.92;
+          dirZ = 0.38;
+          pivotX = Math.max(-TABLE_HALF_W + 0.06, cx - TOWER_SPIRAL_RADIUS * 0.48);
+          pivotZ = cz;
+        } else {
+          dirX = 0.92;
+          dirZ = 0.38;
+          pivotX = Math.min(TABLE_HALF_W - 0.06, cx + TOWER_SPIRAL_RADIUS * 0.48);
+          pivotZ = cz;
+        }
+        const dLen = Math.hypot(dirX, dirZ) || 1;
+        dirX /= dLen;
+        dirZ /= dLen;
+
+        const towerHeight = Math.max(COIN_HEIGHT * 2, maxInitY - BED_TOP_Y);
+        towerCollapse.active = true;
+        towerCollapse.pivotX = pivotX;
+        towerCollapse.pivotY = BED_TOP_Y;
+        towerCollapse.pivotZ = pivotZ;
+        towerCollapse.dirX = dirX;
+        towerCollapse.dirZ = dirZ;
+        towerCollapse.angle = 0.05;
+        towerCollapse.angVel = 0.95 + Math.min(0.65, towerHeight * 0.22);
+        towerCollapse.preLean = 0;
+        towerCollapse.elapsed = 0;
+
+        // 各メダルのヒンジ相対座標と、一斉崩壊時の解放角度（上段・手前側から下段・奥側へ0.15秒ほどで一気に波及）を記録
+        for (let i = 0; i < tcLen; i++) {
+          const o = towerCoinsBuffer[i];
+          const po = o.body.position;
+          o.collapseRelX = po.x - pivotX;
+          o.collapseRelY = Math.max(o.halfH, po.y - BED_TOP_Y);
+          o.collapseRelZ = po.z - pivotZ;
+
+          const hNorm = Math.max(0, Math.min(1, (o.towerInitY - BED_TOP_Y) / towerHeight));
+          const forwardProj = ((po.x - cx) * dirX + (po.z - cz) * dirZ) / TOWER_SPIRAL_RADIUS;
+          const fNorm = Math.max(0, Math.min(1, forwardProj * 0.5 + 0.5));
+          o.collapseHeightNorm = hNorm;
+          // 全体が約12°傾いたあたりから構造が一気にほどけ、約26°までに全段が一斉に崩落開始する
+          o.collapseReleaseAngle =
+            0.20 + (1 - hNorm) * 0.11 + (1 - fNorm) * 0.10 + Math.random() * 0.045;
+        }
+
+        cameraShakeIntensity = Math.max(cameraShakeIntensity, 0.24);
+      }
+    }
+  } else {
+    // 一斉倒壊フェーズ進行中：重力トルクによる剛体前傾加速 → 順次一気に雪崩解放
+    const gravityAccel = 7.2 + Math.sin(Math.min(Math.PI * 0.48, towerCollapse.angle + 0.22)) * 18.5;
+    towerCollapse.angVel = Math.min(8.2, towerCollapse.angVel + gravityAccel * subDt);
+    towerCollapse.angle += towerCollapse.angVel * subDt;
+    towerCollapse.elapsed += subDt;
+
+    const theta = towerCollapse.angle;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    const dirX = towerCollapse.dirX;
+    const dirZ = towerCollapse.dirZ;
+    const px = towerCollapse.pivotX;
+    const py = towerCollapse.pivotY;
+    const pz = towerCollapse.pivotZ;
+    const omega = towerCollapse.angVel;
+
+    // 回転軸: up(0,1,0) × dir(dirX,0,dirZ) = (dirZ, 0, -dirX)
+    tempCollapseAxis.set(dirZ, 0, -dirX);
+    tempQuatTilt.setFromAxisAngle(tempCollapseAxis, theta);
+
+    let remaining = 0;
+    for (let i = 0; i < tcLen; i++) {
+      const o = towerCoinsBuffer[i];
+      const po = o.body.position;
+      const vo = o.body.velocity;
+
+      const s = o.collapseRelX * dirX + o.collapseRelZ * dirZ;
+      const t = o.collapseRelX * dirZ - o.collapseRelZ * dirX;
+      const y = o.collapseRelY;
+
+      const sRot = s * cosT + y * sinT;
+      const yRot = -s * sinT + y * cosT;
+
+      const newX = px + sRot * dirX + t * dirZ;
+      const newZ = pz + sRot * dirZ - t * dirX;
+      const overDeck = newZ <= FRONT_EDGE_Z && Math.abs(newX) <= TABLE_HALF_W;
+      const newY = overDeck ? Math.max(BED_TOP_Y + o.halfH, py + yRot) : py + yRot;
+
+      po.x = newX;
+      po.y = newY;
+      po.z = newZ;
+
+      // 螺旋本来の微小傾斜にタワー全体の倒れ込み角を合成
+      applyDeckCoinOrientation(o, o.towerGradX || 0, o.towerGradZ || 0);
+      tempQuat.set(o.body.quaternion.x, o.body.quaternion.y, o.body.quaternion.z, o.body.quaternion.w);
+      tempQuat.premultiply(tempQuatTilt);
+      tempQuat.normalize();
+      o.body.quaternion.set(tempQuat.x, tempQuat.y, tempQuat.z, tempQuat.w);
+
+      // 解放条件に達したメダルを一斉にタワー結合から解き放ち、倒れ込みの勢い＋雪崩推進力で一気に崩落させる！
+      const shouldRelease =
+        theta >= o.collapseReleaseAngle ||
+        newZ > FRONT_EDGE_Z + 0.18 ||
+        Math.abs(newX) > TABLE_HALF_W + 0.18 ||
+        towerCollapse.elapsed > 0.38;
+
+      if (shouldRelease) {
+        o.inTower = false;
+        o.grounded = false;
+        o.didBounce = false;
+        o.edgeDropping = true;
+        o.fallPitch = Math.min(1.15, theta + 0.10 + Math.random() * 0.14);
+        o.fallPitchVel = 2.8 + Math.random() * 4.2;
+        o.slideMomentumTimer = 0.25;
+        o.collapseCascadeTimer = 0.62 + Math.random() * 0.26;
+
+        // 剛体回転の接線速度 (sDot = omega * yRot, yDot = -omega * sRot) + 下段奥側まで一気に引きずり込む雪崩推進力
+        const hNorm = o.collapseHeightNorm || 0;
+        const sDot = omega * Math.max(0.15, yRot);
+        const yDot = -omega * sRot;
+        const avalancheFwd = Math.max(3.6 + hNorm * 1.4, sDot * 0.95 + 2.1 + hNorm * 1.5);
+
+        // 中空円筒が崩れて広がる自然な放射散らばり
+        const radAngle = Math.atan2(o.collapseRelZ, o.collapseRelX);
+        const spread = (0.35 + Math.random() * 0.75) * (0.55 + hNorm * 0.75);
+
+        vo.x = dirX * avalancheFwd + Math.cos(radAngle) * spread + (Math.random() - 0.5) * 0.7;
+        vo.z = dirZ * avalancheFwd + Math.sin(radAngle) * spread * 0.35;
+        vo.y = Math.min(-0.5, yDot * 0.55 - 0.9 - Math.random() * 0.8);
+      } else {
+        vo.set(0, 0, 0);
+        o.grounded = true;
+        remaining++;
+      }
+    }
+
+    if (remaining === 0) {
+      resetTowerCollapse();
+    }
+  }
+
   // ステップC: 3D多点接触面・剛体傾きソルバー（底面高さ順で下層から上層へ厳密に計算）
   deckObjects.sort((a, b) => {
     if (a.inTower && b.inTower) return a.towerInitY - b.towerInitY;
@@ -5205,6 +5477,7 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
 
   for (let i = 0; i < m; i++) {
     const A = deckObjects[i];
+    if (towerCollapse.active && A.inTower) continue;
     const pa = A.body.position;
     const va = A.body.velocity;
     const r = A.radius;
@@ -5215,12 +5488,13 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
       pa.y >= PUSHER_TOP_Y - 0.14 &&
       Math.abs(pa.x) <= TABLE_HALF_W;
 
+    const towerEdgeAllow = A.inTower && towerCollapse.isTallTower && !towerCollapse.active ? 0.52 : 0;
     const overLower =
       !overUpper &&
       !A.inHoleDrop &&
-      pa.z <= FRONT_EDGE_Z &&
+      pa.z <= FRONT_EDGE_Z + towerEdgeAllow &&
       pa.y >= (A.inTower && towerSweep.phase === 'RISE_TOWER' ? -10.0 : -0.25) &&
-      Math.abs(pa.x) <= TABLE_HALF_W;
+      Math.abs(pa.x) <= TABLE_HALF_W + towerEdgeAllow;
 
     let deckY = -999;
     if (overUpper) {
@@ -5288,8 +5562,13 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
     let centerSupported = true;
     let stepHeightDiff = 0;
 
-    // バベル式螺旋タワー内のメダルが獲得エッジ先端に到達した場合、または盤面外に出た場合はタワー結合を解除して崩落させる
-    if (A.inTower && (!overLower || pa.z > FRONT_EDGE_Z - r * 0.38)) {
+    // 7段以下は手前エッジに達したメダルから少しずつ自然に崩落させ、
+    // 8段以上はステップB.8でタワー全体を一斉倒壊させる（盤面外の安全弁のみ判定）
+    if (
+      A.inTower &&
+      towerSweep.phase === 'IDLE' &&
+      (!overLower || (!towerCollapse.isTallTower && pa.z > FRONT_EDGE_Z - r * 0.38))
+    ) {
       A.inTower = false;
     }
 
@@ -5769,7 +6048,7 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
       const edgeMargin = A.type === 'orb' ? r * 0.48 : Math.max(0.06, r * 0.24 - loadResist);
       const nearUpperEdge = overUpper && pa.z > pusherFrontZ - edgeMargin;
       const nearFrontEdge = overLower && pa.z > FRONT_EDGE_Z - edgeMargin;
-      if (nearUpperEdge || nearFrontEdge) {
+      if (!A.inTower && (nearUpperEdge || nearFrontEdge)) {
         const edgeZ = nearUpperEdge ? pusherFrontZ : FRONT_EDGE_Z;
         const overhangRatio = Math.max(0, Math.min(1.5, (pa.z - (edgeZ - edgeMargin)) / edgeMargin));
         targetGradZ -= overhangRatio * overhangRatio * 0.72;
@@ -5810,7 +6089,8 @@ function resolveObjectCollisions(subDt, pusherFrontZ, pusherVz) {
       }
     } else {
       A.grounded = false;
-      const isEdgeDrop = !A.didBounce && A.edgeDropping && pa.y < PUSHER_TOP_Y + 0.35;
+      const isEdgeDrop =
+        !A.didBounce && A.edgeDropping && (pa.y < PUSHER_TOP_Y + 0.35 || A.collapseCascadeTimer > 0);
 
       // 落下中（上段から下段へ落ちる時や手前エッジから落ちる時）
       // 傾いた姿勢に応じた実効水平半径でプッシャー前面との干渉を滑らかにクリアする
