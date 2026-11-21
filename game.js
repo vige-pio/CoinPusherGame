@@ -530,6 +530,7 @@ const sfx = new SoundSystem();
 // 3. コイン進化ティア定義 (VIPコイン価値強化1レベルごとに見た目が進化！)
 // ============================================================================
 const COIN_TIERS = [
+  { name: 'メタルメダル', color: 0x94a3b8, emissive: 0x0f172a, metalness: 0.85, roughness: 0.28, css: '#94a3b8' },
   { name: 'ブロンズメダル', color: 0xd97706, emissive: 0x220a00, metalness: 0.75, roughness: 0.3, css: '#d97706' },
   { name: 'シルバーメダル', color: 0xe2e8f0, emissive: 0x111827, metalness: 0.82, roughness: 0.22, css: '#e2e8f0' },
   { name: 'ゴールドメダル', color: 0xffd700, emissive: 0x332200, metalness: 0.80, roughness: 0.22, css: '#ffd700' },
