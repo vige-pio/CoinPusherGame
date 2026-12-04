@@ -3,6 +3,28 @@ import * as CANNON from 'cannon-es';
 
 const urlParams = new URLSearchParams(window.location.search);
 const IS_DEBUG_MODE = (urlParams.get('debug') || '').trim().toLowerCase() === 'true';
+const PERF_MODE_STORAGE_KEY = 'hyper_coin_pusher_3d_perf_v1';
+
+function loadPerformanceMode() {
+  const param = (urlParams.get('light') || urlParams.get('perf') || '').trim().toLowerCase();
+  if (param === 'true' || param === 'low' || param === '1') return true;
+  if (param === 'false' || param === 'high' || param === '0') return false;
+  try {
+    return localStorage.getItem(PERF_MODE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function savePerformanceMode(enabled) {
+  try {
+    localStorage.setItem(PERF_MODE_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+let isLightweightMode = loadPerformanceMode();
 
 // ============================================================================
 // 1. 数値フォーマット (インフレ対応: K, M, B, T, Qa, Qi, Sx, Sp, Oc, No, Dc...)
@@ -866,22 +888,26 @@ function applyCameraPreset(idx) {
 }
 applyCameraPreset(0);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({
+  antialias: !isLightweightMode,
+  powerPreference: 'high-performance'
+});
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.shadowMap.enabled = true;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isLightweightMode ? 1 : 2));
+renderer.shadowMap.enabled = !isLightweightMode;
+renderer.shadowMap.autoUpdate = !isLightweightMode;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
 container.appendChild(renderer.domElement);
 
 // ライティング
-const ambientLight = new THREE.AmbientLight(0x8899ff, 0.85);
+const ambientLight = new THREE.AmbientLight(0x8899ff, isLightweightMode ? 1.25 : 0.85);
 scene.add(ambientLight);
 
-const mainSpot = new THREE.DirectionalLight(0xfff4d6, 2.2);
+const mainSpot = new THREE.DirectionalLight(0xfff4d6, isLightweightMode ? 1.95 : 2.2);
 mainSpot.position.set(6, 20, 12);
-mainSpot.castShadow = true;
+mainSpot.castShadow = !isLightweightMode;
 mainSpot.shadow.mapSize.width = 2048;
 mainSpot.shadow.mapSize.height = 2048;
 mainSpot.shadow.camera.near = 2;
@@ -896,15 +922,18 @@ scene.add(mainSpot);
 
 const neonLightLeft = new THREE.PointLight(0xff007f, 4, 18);
 neonLightLeft.position.set(-7, 5, 1);
-scene.add(neonLightLeft);
 
 const neonLightRight = new THREE.PointLight(0x00d4ff, 4, 18);
 neonLightRight.position.set(7, 5, 1);
-scene.add(neonLightRight);
 
 const feverLight = new THREE.PointLight(0xffaa00, 0, 25);
 feverLight.position.set(0, 8, 2);
-scene.add(feverLight);
+
+if (!isLightweightMode) {
+  scene.add(neonLightLeft);
+  scene.add(neonLightRight);
+  scene.add(feverLight);
+}
 
 // 物理ワールド (剛体間および壁との衝突は120Hzカスタム解析的ソルバーで処理するため、Cannon内部は重力・減衰積分のみ担当)
 const world = new CANNON.World();
@@ -1073,11 +1102,13 @@ const sideShooterFrameMat = new THREE.MeshStandardMaterial({
   metalness: 0.85,
   roughness: 0.22
 });
+const backSideMeshes = [];
 [-1, 1].forEach((dir) => {
   const wallX = dir * (TABLE_HALF_W + 0.45);
   const backSideMesh = new THREE.Mesh(backSideGeo, backSideMat);
   backSideMesh.position.set(wallX, 3.5, -2.9);
   scene.add(backSideMesh);
+  backSideMeshes.push(backSideMesh);
 
   // 側面コイン投入口フレーム＆ネオンスリット（上段盤面の中央奥行き Z = -1.65 付近）
   const shooterFrame = new THREE.Mesh(
@@ -1314,6 +1345,7 @@ scene.add(chackerGroup);
 
 let chackerTime = 0;
 let chackerFlashTimer = 0;
+let chackerFlashActive = false;
 let chackerVx = 0;
 
 function getChackerRadius() {
@@ -1362,9 +1394,11 @@ function createMarqueeTexture() {
   ctx.fillText('INFINITE JACKPOT CASINO ARCADE', 512, 138);
 
   const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 4;
+  tex.anisotropy = isLightweightMode ? 1 : 4;
   return tex;
 }
+
+const marqueeTex = createMarqueeTexture();
 
 const marqueeBox = new THREE.Mesh(
   new THREE.BoxGeometry(TABLE_WIDTH + 1.2, 1.85, 0.9),
@@ -1375,7 +1409,7 @@ bgDecorGroup.add(marqueeBox);
 
 const marqueeFace = new THREE.Mesh(
   new THREE.PlaneGeometry(TABLE_WIDTH + 0.9, 1.65),
-  new THREE.MeshBasicMaterial({ map: createMarqueeTexture() })
+  new THREE.MeshBasicMaterial({ map: marqueeTex })
 );
 marqueeFace.position.set(0, 10.15, -3.19);
 bgDecorGroup.add(marqueeFace);
@@ -1452,6 +1486,8 @@ arcadeFloorMesh.rotation.x = -Math.PI / 2;
 arcadeFloorMesh.position.set(0, -6.0, -4.0);
 bgDecorGroup.add(arcadeFloorMesh);
 
+const bgExtraDecorMeshes = [];
+
 // 床面上の大型ネオンサークル（筐体を囲むステージリング）
 const floorRing1 = new THREE.Mesh(
   new THREE.RingGeometry(10.5, 10.9, 48),
@@ -1460,6 +1496,7 @@ const floorRing1 = new THREE.Mesh(
 floorRing1.rotation.x = -Math.PI / 2;
 floorRing1.position.set(0, -5.95, 0.2);
 bgDecorGroup.add(floorRing1);
+bgExtraDecorMeshes.push(floorRing1);
 
 const floorRing2 = new THREE.Mesh(
   new THREE.RingGeometry(14.2, 14.5, 48),
@@ -1468,6 +1505,7 @@ const floorRing2 = new THREE.Mesh(
 floorRing2.rotation.x = -Math.PI / 2;
 floorRing2.position.set(0, -5.95, 0.2);
 bgDecorGroup.add(floorRing2);
+bgExtraDecorMeshes.push(floorRing2);
 
 // (D) 背景のサイバーネオンアーチ回廊 ＆ サイドレーザーピラー
 const archPillarGeo = new THREE.BoxGeometry(0.55, 22.0, 0.55);
@@ -1494,12 +1532,19 @@ const bgArchMats = [
     const strip = new THREE.Mesh(archStripGeo, glowMat);
     strip.position.set(px - dir * 0.22, 4.8, zPos);
     bgDecorGroup.add(strip);
+
+    if (idx >= 2) {
+      bgExtraDecorMeshes.push(pillar, strip);
+    }
   });
 
   const topBeam = new THREE.Mesh(archTopGeo, glowMat);
   topBeam.scale.x = (widthX * 2 + 0.6) / 28.0;
   topBeam.position.set(0, 15.6 + idx * 0.6, zPos);
   bgDecorGroup.add(topBeam);
+  if (idx >= 2) {
+    bgExtraDecorMeshes.push(topBeam);
+  }
 });
 
 // (E) 背面ホログラム・ジャックポットエンブレム（ゆっくり回転する多중ネオンリング）
@@ -1659,7 +1704,7 @@ function createMedalFaceTexture() {
   ctx.fill();
 
   const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 4;
+  tex.anisotropy = isLightweightMode ? 1 : 4;
   return tex;
 }
 
@@ -1728,9 +1773,34 @@ function createGemIngotGeometry() {
   return geo;
 }
 
-// 共有ジオメトリ・マテリアルキャッシュ (薄型メダル)
+// 共有ジオメトリ・マテリアルキャッシュ (薄型メダル + 軽量モード用低負荷版)
+function createLowCoinGeometry() {
+  const geo = new THREE.CylinderGeometry(COIN_RADIUS, COIN_RADIUS, COIN_HEIGHT, 14);
+  const posAttr = geo.getAttribute('position');
+  const vertCount = posAttr.count;
+  const colors = new Float32Array(vertCount * 3);
+  colors.fill(1.0);
+  const idxAttr = geo.getIndex();
+  if (idxAttr && geo.groups.length > 0) {
+    // 側面グループのみ暗くして1ドローコールでもメダルの縁をくっきり見せる
+    const rimGroup = geo.groups[0];
+    const end = rimGroup.start + rimGroup.count;
+    for (let i = rimGroup.start; i < end; i++) {
+      const vIdx = idxAttr.getX(i);
+      colors[vIdx * 3] = 0.56;
+      colors[vIdx * 3 + 1] = 0.56;
+      colors[vIdx * 3 + 2] = 0.56;
+    }
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.clearGroups();
+  return geo;
+}
+
 const coinGeoNormal = new THREE.CylinderGeometry(COIN_RADIUS, COIN_RADIUS, COIN_HEIGHT, 28);
+const coinGeoLow = createLowCoinGeometry();
 const orbGeo = new THREE.SphereGeometry(ORB_RADIUS, 24, 24);
+const orbGeoLow = new THREE.SphereGeometry(ORB_RADIUS, 14, 10);
 const ingotGeo = createGemIngotGeometry();
 const ingotEdgesGeo = new THREE.EdgesGeometry(ingotGeo, 12);
 
@@ -1755,6 +1825,22 @@ const tierMaterials = COIN_TIERS.map((t) => {
   });
   return [rimMat, faceMat, faceMat];
 });
+
+// 軽量モード用：1ドローコール＆バンプなし・簡易Phongシェーダ
+const tierMaterialsLow = COIN_TIERS.map((t) => new THREE.MeshPhongMaterial({
+  color: t.color,
+  emissive: t.emissive,
+  emissiveMap: medalFaceTex,
+  emissiveIntensity: 0.85,
+  map: medalFaceTex,
+  shininess: 36,
+  specular: 0x777777,
+  vertexColors: true
+}));
+
+function getCoinMaterial(tierIdx) {
+  return isLightweightMode ? tierMaterialsLow[tierIdx] : tierMaterials[tierIdx];
+}
 
 // ラッキーオーブの球面回転がはっきり視認できるマーブル＆スター模様テクスチャ
 function createOrbTexture() {
@@ -1818,6 +1904,16 @@ const orbMaterial = new THREE.MeshStandardMaterial({
   roughness: 0.12
 });
 
+const orbMaterialLow = new THREE.MeshPhongMaterial({
+  color: 0xff4da6,
+  map: orbTex,
+  emissive: 0xd946ef,
+  emissiveMap: orbTex,
+  emissiveIntensity: 0.6,
+  shininess: 60,
+  specular: 0xf9a8d4
+});
+
 const ingotMaterial = new THREE.MeshPhysicalMaterial({
   color: 0x10b981,
   emissive: 0x047857,
@@ -1830,11 +1926,43 @@ const ingotMaterial = new THREE.MeshPhysicalMaterial({
   flatShading: true
 });
 
+const ingotMaterialLow = new THREE.MeshPhongMaterial({
+  color: 0x10b981,
+  emissive: 0x047857,
+  emissiveIntensity: 0.65,
+  shininess: 85,
+  specular: 0xa7f3d0,
+  flatShading: true
+});
+
 const ingotEdgeMaterial = new THREE.LineBasicMaterial({
   color: 0xa7f3d0,
   transparent: true,
   opacity: 0.88
 });
+
+function createLowCabinetPhongMat(stdMat, shininess = 26) {
+  return new THREE.MeshPhongMaterial({
+    color: stdMat.color,
+    emissive: stdMat.emissive,
+    emissiveIntensity: stdMat.emissiveIntensity,
+    shininess,
+    specular: 0x334155
+  });
+}
+
+const pinGlassMatLow = new THREE.MeshBasicMaterial({
+  color: 0xe0f2fe,
+  transparent: true,
+  opacity: 0.12,
+  depthWrite: false
+});
+const bedMatLow = createLowCabinetPhongMat(bedMat, 22);
+const frontLipMatLow = createLowCabinetPhongMat(frontLipMat, 32);
+const pusherMatLow = createLowCabinetPhongMat(pusherMat, 36);
+const scraperWallMatLow = createLowCabinetPhongMat(scraperWallMat, 20);
+const backSideMatLow = createLowCabinetPhongMat(backSideMat, 20);
+const backBoardMatLow = createLowCabinetPhongMat(backBoardMat, 18);
 
 const objectPools = {
   coin: [],
@@ -1846,16 +1974,35 @@ const sharedCoinShape = new CANNON.Sphere(COIN_RADIUS * 0.5);
 const sharedOrbShape = new CANNON.Sphere(ORB_RADIUS);
 const sharedIngotShape = new CANNON.Box(new CANNON.Vec3(0.70, 0.18, 0.44));
 
+function applyPerformanceModeToObject(obj) {
+  const { mesh, type, tierIdx } = obj;
+  if (type === 'orb') {
+    mesh.geometry = isLightweightMode ? orbGeoLow : orbGeo;
+    mesh.material = isLightweightMode ? orbMaterialLow : orbMaterial;
+  } else if (type === 'ingot') {
+    mesh.material = isLightweightMode ? ingotMaterialLow : ingotMaterial;
+    if (obj.edgeLines) {
+      obj.edgeLines.visible = !isLightweightMode;
+    }
+  } else {
+    mesh.geometry = isLightweightMode ? coinGeoLow : coinGeoNormal;
+    mesh.material = getCoinMaterial(tierIdx);
+  }
+  mesh.castShadow = !isLightweightMode;
+  mesh.receiveShadow = !isLightweightMode && type !== 'coin';
+}
+
 function createDynamicObject(type, tierIdx) {
   let mesh;
   let body;
   let radius = COIN_RADIUS;
   let halfH = COIN_HEIGHT / 2;
+  let edgeLines = null;
 
   if (type === 'orb') {
     radius = ORB_RADIUS;
     halfH = ORB_RADIUS;
-    mesh = new THREE.Mesh(orbGeo, orbMaterial);
+    mesh = new THREE.Mesh(isLightweightMode ? orbGeoLow : orbGeo, isLightweightMode ? orbMaterialLow : orbMaterial);
     body = new CANNON.Body({
       mass: 3.0,
       material: matCoin,
@@ -1868,8 +2015,9 @@ function createDynamicObject(type, tierIdx) {
   } else if (type === 'ingot') {
     radius = 0.66;
     halfH = 0.18;
-    mesh = new THREE.Mesh(ingotGeo, ingotMaterial);
-    const edgeLines = new THREE.LineSegments(ingotEdgesGeo, ingotEdgeMaterial);
+    mesh = new THREE.Mesh(ingotGeo, isLightweightMode ? ingotMaterialLow : ingotMaterial);
+    edgeLines = new THREE.LineSegments(ingotEdgesGeo, ingotEdgeMaterial);
+    edgeLines.visible = !isLightweightMode;
     mesh.add(edgeLines);
     body = new CANNON.Body({
       mass: 4.5,
@@ -1881,7 +2029,7 @@ function createDynamicObject(type, tierIdx) {
       collisionFilterMask: 0
     });
   } else {
-    mesh = new THREE.Mesh(coinGeoNormal, tierMaterials[tierIdx]);
+    mesh = new THREE.Mesh(isLightweightMode ? coinGeoLow : coinGeoNormal, getCoinMaterial(tierIdx));
     body = new CANNON.Body({
       mass: 1.0,
       material: matCoin,
@@ -1893,11 +2041,12 @@ function createDynamicObject(type, tierIdx) {
     });
   }
 
-  mesh.castShadow = true;
-  mesh.receiveShadow = type !== 'coin';
+  mesh.castShadow = !isLightweightMode;
+  mesh.receiveShadow = !isLightweightMode && type !== 'coin';
 
   return {
     mesh,
+    edgeLines,
     body,
     type,
     value: 1,
@@ -2031,9 +2180,10 @@ function spawnCoin({
   } else {
     // 投入するコインと獲得したコインの価値は常に等価 (1枚 = getBaseCoinValue()、高層タワーボーナス時はcustomValue反映)
     obj.value = customValue ?? baseVal;
-    if (obj.tierIdx !== tierIdx) {
+    const expectedMat = getCoinMaterial(tierIdx);
+    if (obj.tierIdx !== tierIdx || obj.mesh.material !== expectedMat) {
       obj.tierIdx = tierIdx;
-      obj.mesh.material = tierMaterials[tierIdx];
+      obj.mesh.material = expectedMat;
     }
   }
 
@@ -2415,7 +2565,14 @@ function projectToScreen(vec3) {
   };
 }
 
+const MAX_LIGHTWEIGHT_POPUPS = 8;
+
 function createFloatingPopup(text, x, y, color = '#ffd700') {
+  if (isLightweightMode) {
+    while (popupContainer.childElementCount >= MAX_LIGHTWEIGHT_POPUPS && popupContainer.firstElementChild) {
+      popupContainer.firstElementChild.remove();
+    }
+  }
   const el = document.createElement('div');
   el.className = 'floating-popup';
   el.style.left = `${x}px`;
@@ -3219,9 +3376,10 @@ function syncAllObjectValuesAndMaterials() {
   for (let i = 0; i < activeObjects.length; i++) {
     const o = activeObjects[i];
     if (o.type === 'coin') {
-      if (o.tierIdx !== newTierIdx) {
+      const expectedMat = getCoinMaterial(newTierIdx);
+      if (o.tierIdx !== newTierIdx || o.mesh.material !== expectedMat) {
         o.tierIdx = newTierIdx;
-        o.mesh.material = tierMaterials[newTierIdx];
+        o.mesh.material = expectedMat;
       }
       o.value = newBaseVal;
     } else if (o.type === 'orb') {
@@ -3441,7 +3599,126 @@ tabBtns.forEach((btn) => {
   });
 });
 
-// 上部コントロールボタン
+// 上部コントロールボタン & 軽量モード制御
+const btnPerfMode = document.getElementById('btn-perf-mode');
+const fpsCounterEl = document.getElementById('fps-counter');
+const fpsValueEl = document.getElementById('fps-value');
+const fpsObjEl = document.getElementById('fps-obj');
+let fpsFrameCount = 0;
+let fpsLastTime = performance.now();
+let lastDisplayedFps = -1;
+let lastFpsTier = '';
+let showFpsObjCount = false;
+
+if (fpsCounterEl) {
+  fpsCounterEl.addEventListener('click', () => {
+    showFpsObjCount = !showFpsObjCount;
+    if (fpsObjEl) {
+      fpsObjEl.classList.toggle('hidden', !showFpsObjCount);
+      if (showFpsObjCount) {
+        fpsObjEl.textContent = `· ${activeObjects.length} OBJ`;
+      }
+    }
+    sfx.uiClick(1.05);
+  });
+}
+
+function syncPerfModeButton() {
+  if (!btnPerfMode) return;
+  btnPerfMode.textContent = `⚡ 軽量: ${isLightweightMode ? 'ON' : 'OFF'}`;
+  btnPerfMode.classList.toggle('perf-active', isLightweightMode);
+}
+
+function applyPerformanceMode(enabled, persist = true) {
+  isLightweightMode = Boolean(enabled);
+  if (persist) savePerformanceMode(isLightweightMode);
+
+  document.body.classList.toggle('lightweight-mode', isLightweightMode);
+  syncPerfModeButton();
+
+  // 1) レンダラー解像度＆シャドウ無効化
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isLightweightMode ? 1 : 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = !isLightweightMode;
+  renderer.shadowMap.autoUpdate = !isLightweightMode;
+  if (!isLightweightMode) {
+    renderer.shadowMap.needsUpdate = true;
+  }
+
+  // 2) ライティング最適化（PointLight 3灯のシェーダ計算を削減しつつ明るさを補正）
+  mainSpot.castShadow = !isLightweightMode;
+  ambientLight.intensity = isLightweightMode ? 1.25 : 0.85;
+  mainSpot.intensity = isLightweightMode ? 1.95 : 2.2;
+  if (isLightweightMode) {
+    if (neonLightLeft.parent) scene.remove(neonLightLeft);
+    if (neonLightRight.parent) scene.remove(neonLightRight);
+    if (feverLight.parent) scene.remove(feverLight);
+  } else {
+    if (!neonLightLeft.parent) scene.add(neonLightLeft);
+    if (!neonLightRight.parent) scene.add(neonLightRight);
+    if (!feverLight.parent) scene.add(feverLight);
+  }
+
+  // 3) 筐体マテリアル・シャドウ受信・背景装飾の軽量化
+  bedMesh.receiveShadow = !isLightweightMode;
+  frontLipMesh.receiveShadow = !isLightweightMode;
+  pusherMesh.castShadow = !isLightweightMode;
+  pusherMesh.receiveShadow = !isLightweightMode;
+  scraperWallMesh.receiveShadow = !isLightweightMode;
+
+  bedMesh.material = isLightweightMode ? bedMatLow : bedMat;
+  frontLipMesh.material = isLightweightMode ? frontLipMatLow : frontLipMat;
+  pusherMesh.material = isLightweightMode ? pusherMatLow : pusherMat;
+  scraperWallMesh.material = isLightweightMode ? scraperWallMatLow : scraperWallMat;
+  backBoardMesh.material = isLightweightMode ? backBoardMatLow : backBoardMat;
+  pinGlassMesh.material = isLightweightMode ? pinGlassMatLow : pinGlassMat;
+  for (let i = 0; i < backSideMeshes.length; i++) {
+    backSideMeshes[i].material = isLightweightMode ? backSideMatLow : backSideMat;
+  }
+
+  const aniso = isLightweightMode ? 1 : 4;
+  if (medalFaceTex.anisotropy !== aniso) {
+    medalFaceTex.anisotropy = aniso;
+    medalFaceTex.needsUpdate = true;
+  }
+  if (marqueeTex.anisotropy !== aniso) {
+    marqueeTex.anisotropy = aniso;
+    marqueeTex.needsUpdate = true;
+  }
+
+  bgParticles.visible = !isLightweightMode;
+  bgHoloGroup.visible = !isLightweightMode;
+  for (let i = 0; i < bgExtraDecorMeshes.length; i++) {
+    bgExtraDecorMeshes[i].visible = !isLightweightMode;
+  }
+
+  // 4) 盤面・プール内の全動的オブジェクトのジオメトリ＆マテリアルを即時切替
+  for (let i = 0; i < activeObjects.length; i++) {
+    applyPerformanceModeToObject(activeObjects[i]);
+  }
+  for (const key in objectPools) {
+    const pool = objectPools[key];
+    for (let i = 0; i < pool.length; i++) {
+      applyPerformanceModeToObject(pool[i]);
+    }
+  }
+}
+
+applyPerformanceMode(isLightweightMode, false);
+
+if (btnPerfMode) {
+  btnPerfMode.addEventListener('click', () => {
+    sfx.uiClick(isLightweightMode ? 0.95 : 1.15);
+    applyPerformanceMode(!isLightweightMode, true);
+    createFloatingPopup(
+      isLightweightMode ? '⚡ 軽量モード ON（低負荷・内蔵GPU向け）' : '✨ 標準高画質モード ON',
+      window.innerWidth * 0.5,
+      window.innerHeight * 0.22,
+      isLightweightMode ? '#34d399' : '#38bdf8'
+    );
+  });
+}
+
 document.getElementById('btn-camera').addEventListener('click', (e) => {
   currentCamPreset = (currentCamPreset + 1) % CAMERA_PRESETS.length;
   applyCameraPreset(currentCamPreset);
@@ -6276,6 +6553,29 @@ initDebugMode();
 function animate(now) {
   requestAnimationFrame(animate);
 
+  fpsFrameCount++;
+  const fpsElapsed = now - fpsLastTime;
+  if (fpsElapsed >= 500) {
+    const fps = Math.round((fpsFrameCount * 1000) / fpsElapsed);
+    fpsFrameCount = 0;
+    fpsLastTime = now;
+    if (fpsValueEl && fps !== lastDisplayedFps) {
+      lastDisplayedFps = fps;
+      fpsValueEl.textContent = fps;
+    }
+    if (fpsCounterEl) {
+      const tier = fps >= 50 ? 'fps-good' : fps >= 30 ? 'fps-warn' : 'fps-low';
+      if (tier !== lastFpsTier) {
+        lastFpsTier = tier;
+        fpsCounterEl.classList.remove('fps-good', 'fps-warn', 'fps-low');
+        fpsCounterEl.classList.add(tier);
+      }
+    }
+    if (showFpsObjCount && fpsObjEl) {
+      fpsObjEl.textContent = `· ${activeObjects.length} OBJ`;
+    }
+  }
+
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 
@@ -6294,12 +6594,19 @@ function animate(now) {
     }
   }
 
-  // 14.2 FEVERタイム処理
+  // 14.2 FEVERタイム処理 (変化時のみDOM更新)
   if (feverTimeRemaining > 0) {
     feverTimeRemaining = Math.max(0, feverTimeRemaining - dt);
-    feverBanner.classList.remove('hidden');
-    feverTimerEl.textContent = feverTimeRemaining.toFixed(1);
-    feverLight.intensity = 6 + Math.sin(now * 0.02) * 3;
+    if (feverBanner.classList.contains('hidden')) {
+      feverBanner.classList.remove('hidden');
+    }
+    const timerText = feverTimeRemaining.toFixed(1);
+    if (feverTimerEl.textContent !== timerText) {
+      feverTimerEl.textContent = timerText;
+    }
+    if (!isLightweightMode) {
+      feverLight.intensity = 6 + Math.sin(now * 0.02) * 3;
+    }
 
     // FEVER中は空から自動的にコインが降り注ぐ！
     feverRainAccum += dt;
@@ -6353,7 +6660,7 @@ function animate(now) {
   const omega = 1.65 * speedMult;
 
   const FIXED_DT = 1 / 120;
-  physicsAccum = Math.min(physicsAccum + dt, FIXED_DT * 4);
+  physicsAccum = Math.min(physicsAccum + dt, FIXED_DT * (isLightweightMode ? 3 : 4));
 
   while (physicsAccum >= FIXED_DT) {
     physicsAccum -= FIXED_DT;
@@ -6461,20 +6768,26 @@ function animate(now) {
 
   if (chackerFlashTimer > 0) {
     chackerFlashTimer -= dt;
-    chackerRingMat.color.setHex(0xffff00);
-    chackerRingMat.emissive.setHex(0xffaa00);
-  } else {
+    if (!chackerFlashActive) {
+      chackerFlashActive = true;
+      chackerRingMat.color.setHex(0xffff00);
+      chackerRingMat.emissive.setHex(0xffaa00);
+    }
+  } else if (chackerFlashActive) {
+    chackerFlashActive = false;
     chackerRingMat.color.setHex(0x00ffcc);
     chackerRingMat.emissive.setHex(0x00ffcc);
   }
 
-  // 14.5b 背景ホログラムリング＆パーティクルの軽量アニメーション（FEVER時は回転加速）
-  const bgAnimSpeed = feverTimeRemaining > 0 ? 2.6 : 1.0;
-  holoOuterRing.rotation.z += dt * 0.18 * bgAnimSpeed;
-  holoInnerRing.rotation.z -= dt * 0.28 * bgAnimSpeed;
-  holoCoreRing.rotation.z += dt * 0.42 * bgAnimSpeed;
-  bgParticles.rotation.y += dt * 0.035 * bgAnimSpeed;
-  bgParticles.position.y = Math.sin(now * 0.0012) * 0.35;
+  // 14.5b 背景ホログラムリング＆パーティクルの軽量アニメーション（軽量モード時は非表示のためスキップ）
+  if (!isLightweightMode) {
+    const bgAnimSpeed = feverTimeRemaining > 0 ? 2.6 : 1.0;
+    holoOuterRing.rotation.z += dt * 0.18 * bgAnimSpeed;
+    holoInnerRing.rotation.z -= dt * 0.28 * bgAnimSpeed;
+    holoCoreRing.rotation.z += dt * 0.42 * bgAnimSpeed;
+    bgParticles.rotation.y += dt * 0.035 * bgAnimSpeed;
+    bgParticles.position.y = Math.sin(now * 0.0012) * 0.35;
+  }
 
   // 14.6 各オブジェクトのメッシュ同期・チャッカー通過演出・落下判定
   for (let i = activeObjects.length - 1; i >= 0; i--) {

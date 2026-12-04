@@ -70,10 +70,86 @@ body {
   gap: 12px;
 }
 
-.hud-left, .hud-right {
+.hud-left {
   display: flex;
   gap: 10px;
   pointer-events: auto;
+}
+
+.hud-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.hud-right-controls {
+  display: flex;
+  gap: 10px;
+}
+
+.fps-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(14, 18, 34, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.fps-counter:hover {
+  background: rgba(30, 41, 68, 0.92);
+  border-color: #60a5fa;
+}
+
+.fps-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.fps-counter.fps-good {
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.45);
+}
+.fps-counter.fps-good .fps-dot {
+  background: #34d399;
+  color: #34d399;
+}
+
+.fps-counter.fps-warn {
+  color: #fde047;
+  border-color: rgba(250, 204, 21, 0.5);
+}
+.fps-counter.fps-warn .fps-dot {
+  background: #facc15;
+  color: #facc15;
+}
+
+.fps-counter.fps-low {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.55);
+}
+.fps-counter.fps-low .fps-dot {
+  background: #f87171;
+  color: #f87171;
+}
+
+.fps-obj {
+  color: #93c5fd;
+  font-weight: 700;
 }
 
 .stat-box {
@@ -1362,5 +1438,79 @@ body {
   color: #fca5a5;
   background: linear-gradient(180deg, rgba(127, 29, 29, 0.6), rgba(15, 23, 42, 0.92));
 }
+
+/* Lightweight Graphics Mode (iGPU / Low-spec PC optimization) */
+.ctrl-btn.perf-active {
+  background: linear-gradient(135deg, rgba(6, 95, 70, 0.94), rgba(14, 116, 144, 0.94));
+  border-color: #34d399;
+  color: #ecfdf5;
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.35);
+}
+
+.ctrl-btn.perf-active:hover {
+  background: linear-gradient(135deg, rgba(5, 150, 105, 0.96), rgba(8, 145, 178, 0.96));
+  border-color: #6ee7b7;
+}
+
+body.lightweight-mode .stat-box,
+body.lightweight-mode .panel-card,
+body.lightweight-mode #right-panel,
+body.lightweight-mode .roulette-modal,
+body.lightweight-mode #debug-panel,
+body.lightweight-mode .fps-counter {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(12, 16, 30, 0.95);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+body.lightweight-mode .fps-dot {
+  box-shadow: none;
+}
+
+body.lightweight-mode #prestige-modal-overlay,
+body.lightweight-mode #reset-modal-overlay {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(5, 8, 18, 0.86);
+}
+
+body.lightweight-mode .jackpot-banner {
+  background: rgba(34, 12, 52, 0.95);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+body.lightweight-mode .jp-value {
+  filter: none;
+}
+
+body.lightweight-mode .stat-value,
+body.lightweight-mode .reel,
+body.lightweight-mode .roulette-modal h2 {
+  text-shadow: none;
+}
+
+body.lightweight-mode .floating-popup {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+}
+
+body.lightweight-mode .orb-dot.filled,
+body.lightweight-mode .babel-pip.filled,
+body.lightweight-mode .buy-coins-btn,
+body.lightweight-mode .slot-machine-ui,
+body.lightweight-mode .prestige-modal {
+  box-shadow: none;
+}
+
+body.lightweight-mode #fever-banner {
+  animation: none;
+  background: linear-gradient(90deg, #ff3300, #ffbb00);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+body.lightweight-mode .reel.spinning {
+  animation: none;
+}
+
 
 
